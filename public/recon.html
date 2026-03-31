@@ -926,17 +926,12 @@ function renderStats() {
   const s = summaryData;
   document.getElementById('statMentions').textContent = s.total_mentions || 0;
 
-  const industries = (s.by_industry || []).map(i => i.industry).join(', ') || 'none';
+  const industries = (s.by_industry || []).map(i => i.industry).filter(Boolean).join(', ') || 'none';
   document.getElementById('statMentionsSub').textContent = industries;
 
   document.getElementById('statUnread').textContent = s.unread_mentions || 0;
-
-  const neg = (s.by_sentiment || []).find(x => x.sentiment === 'negative');
-  document.getElementById('statNegative').textContent = neg ? neg.count : 0;
-
-  const pos = (s.by_sentiment || []).find(x => x.sentiment === 'positive');
-  document.getElementById('statPositive').textContent = pos ? pos.count : 0;
-
+  document.getElementById('statHigh').textContent = s.threat_high || 0;
+  document.getElementById('statMedium').textContent = s.threat_medium || 0;
   document.getElementById('statCompetitors').textContent = s.competitors_tracked || 0;
 }
 
@@ -958,20 +953,21 @@ function renderMentions() {
     const readClass = m.is_read ? 'read' : 'unread';
     const industryTag = m.industry || '';
     const actionableClass = m.is_actionable ? 'flagged' : '';
+    const threatBadge = m.threat_level ? `<span class="mention-tag" style="background: ${m.threat_level === 'high' || m.threat_level === 'critical' ? 'var(--red-dim)' : m.threat_level === 'medium' ? 'var(--yellow-dim)' : 'var(--green-dim)'}; color: ${m.threat_level === 'high' || m.threat_level === 'critical' ? 'var(--red-primary)' : m.threat_level === 'medium' ? 'var(--yellow-primary)' : 'var(--green-primary)'}">${escapeHtml(m.threat_level)}</span>` : '';
 
     return `
       <div class="mention-item ${readClass}" data-id="${m.id}">
         <div class="mention-source-col">
           <span class="source-badge ${escapeHtml(m.source)}">${escapeHtml(m.source)}</span>
-          <div class="sentiment-dot ${escapeHtml(m.sentiment)}"></div>
         </div>
         <div class="mention-content">
           <div class="mention-title">
             ${m.url ? `<a href="${escapeHtml(m.url)}" target="_blank" rel="noopener">${escapeHtml(m.title)}</a>` : escapeHtml(m.title)}
           </div>
-          <div class="mention-summary">${escapeHtml(m.summary)}</div>
+          <div class="mention-summary">${escapeHtml((m.ai_summary || m.summary || '').substring(0, 200))}${(m.ai_summary || m.summary || '').length > 200 ? '...' : ''}</div>
           <div class="mention-meta">
-            <span class="mention-tag ${industryTag}">${escapeHtml(m.industry)}</span>
+            ${industryTag ? `<span class="mention-tag ${industryTag}">${escapeHtml(m.industry)}</span>` : ''}
+            ${threatBadge}
             ${m.product ? `<span>${escapeHtml(m.product)}</span>` : ''}
             ${m.score > 0 ? `<span class="mention-score">&#9650; ${m.score}</span>` : ''}
             ${m.author ? `<span>by ${escapeHtml(m.author)}</span>` : ''}
@@ -1003,105 +999,41 @@ async function toggleActionable(id) {
 }
 
 // ============================================================
-// PRICING GRID
+// COMPETITOR CARDS
 // ============================================================
-function renderPricing() {
-  const container = document.getElementById('pricingGrid');
+function renderCompetitors() {
+  const container = document.getElementById('competitorsGrid');
 
-  if (!pricingData || pricingData.length === 0) {
-    container.innerHTML = '<div class="loading-placeholder card">No pricing data for current filters</div>';
+  if (!competitorsData || competitorsData.length === 0) {
+    container.innerHTML = '<div class="loading-placeholder card">No competitor data available</div>';
     return;
   }
 
-  // Group by competitor + plan, show latest price and change
-  const grouped = {};
-  pricingData.forEach(p => {
-    const key = p.competitor + '|' + p.plan_name;
-    if (!grouped[key]) grouped[key] = [];
-    grouped[key].push(p);
-  });
-
-  const cards = Object.entries(grouped).map(([key, entries]) => {
-    entries.sort((a, b) => new Date(a.recorded_at) - new Date(b.recorded_at));
-    const latest = entries[entries.length - 1];
-    const oldest = entries[0];
-    const priceDiff = latest.price - oldest.price;
-    const pctChange = oldest.price > 0 ? ((priceDiff / oldest.price) * 100).toFixed(1) : 0;
-
-    let changeClass = 'flat';
-    let changeText = 'No change';
-    if (priceDiff > 0) {
-      changeClass = 'up';
-      changeText = `+${pctChange}%`;
-    } else if (priceDiff < 0) {
-      changeClass = 'down';
-      changeText = `${pctChange}%`;
-    }
-
-    const priceDisplay = latest.billing_period === 'percentage'
-      ? latest.price + '%'
-      : '$' + latest.price.toFixed(0);
-
-    const periodDisplay = latest.billing_period === 'percentage' ? 'seller fee' : '/' + latest.billing_period;
-
-    return `
-      <div class="card pricing-card">
-        <div class="pricing-change ${changeClass}">${changeText}</div>
-        <div class="pricing-competitor">${escapeHtml(latest.competitor)}</div>
-        <div class="pricing-plan">${escapeHtml(latest.plan_name)}</div>
-        <div class="pricing-current" style="color: var(--text-primary)">${priceDisplay}</div>
-        <div class="pricing-period">${periodDisplay}</div>
-      </div>
-    `;
-  });
-
-  container.innerHTML = cards.join('');
-}
-
-// ============================================================
-// REVIEWS GRID
-// ============================================================
-function renderReviews() {
-  const container = document.getElementById('reviewsGrid');
-
-  if (!reviewsData || reviewsData.length === 0) {
-    container.innerHTML = '<div class="loading-placeholder card">No review data for current filters</div>';
-    return;
-  }
-
-  container.innerHTML = reviewsData.map(r => {
-    const fullStars = Math.floor(r.rating);
-    const halfStar = r.rating - fullStars >= 0.3;
-    let stars = '';
-    for (let i = 0; i < fullStars; i++) stars += '<span style="color: var(--orange-primary)">&#9733;</span>';
-    if (halfStar) stars += '<span style="color: var(--orange-primary)">&#9734;</span>';
-    const emptyStars = 5 - fullStars - (halfStar ? 1 : 0);
-    for (let i = 0; i < emptyStars; i++) stars += '<span style="color: var(--text-dim)">&#9734;</span>';
-
-    const ratingColor = r.rating >= 4.0 ? 'var(--green-primary)' :
-                        r.rating >= 3.0 ? 'var(--orange-primary)' : 'var(--red-primary)';
+  container.innerHTML = competitorsData.map(c => {
+    const threatColor = c.high_threats > 0 ? 'var(--red-primary)' : 'var(--green-primary)';
+    const industries = (c.industries || '').split(',').filter(Boolean).join(', ') || 'N/A';
 
     return `
       <div class="card review-card">
         <div class="review-header">
           <div>
-            <div class="review-competitor">${escapeHtml(r.competitor)}</div>
-            <div class="review-store">${escapeHtml(r.store)}</div>
+            <div class="review-competitor">${escapeHtml(c.competitor)}</div>
+            <div class="review-store">${industries}</div>
           </div>
         </div>
-        <div class="review-rating" style="color: ${ratingColor}">${r.rating.toFixed(1)}</div>
-        <div class="review-stars">${stars}</div>
-        <div class="review-count">${r.review_count.toLocaleString()} reviews</div>
+        <div class="review-rating" style="color: ${threatColor}">${c.mention_count}</div>
+        <div class="review-count">${c.mention_count} mention${c.mention_count !== 1 ? 's' : ''}</div>
         <div class="sentiment-bar">
-          <div class="positive" style="width: ${r.positive_pct}%"></div>
-          <div class="neutral" style="width: ${r.neutral_pct}%"></div>
-          <div class="negative" style="width: ${r.negative_pct}%"></div>
+          <div class="negative" style="width: ${c.high_threats > 0 ? (c.high_threats / c.mention_count * 100) : 0}%; background: var(--red-primary);"></div>
+          <div class="neutral" style="width: ${c.high_threats > 0 ? ((c.mention_count - c.high_threats) / c.mention_count * 100) : 100}%; background: var(--green-primary);"></div>
         </div>
         <div class="review-feedback">
-          <strong>Top complaints</strong>
-          ${escapeHtml(r.top_complaints)}
-          <strong>Top praises</strong>
-          ${escapeHtml(r.top_praises)}
+          <strong>Latest Intel</strong>
+          ${c.latest_title ? `<a href="${escapeHtml(c.latest_url || '#')}" target="_blank" rel="noopener" style="color: var(--text-secondary); font-weight: normal;">${escapeHtml(c.latest_title)}</a>` : 'No recent intel'}
+          <div style="margin-top: 6px; font-size: 0.68rem; color: var(--text-dim);">
+            ${c.high_threats > 0 ? `<span style="color: var(--red-primary);">⚠ ${c.high_threats} high threat${c.high_threats !== 1 ? 's' : ''}</span>` : '<span style="color: var(--green-primary);">✓ No high threats</span>'}
+            • Last seen ${relativeTime(c.last_mention)}
+          </div>
         </div>
       </div>
     `;
