@@ -62,11 +62,25 @@ function ensureReconIntelTables() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS recon_analysis (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      intel_id INTEGER NOT NULL REFERENCES recon_intel(id),
+      threat_level TEXT DEFAULT 'low',
+      summary TEXT,
+      suggested_action TEXT,
+      forge_task_id INTEGER,
+      forge_project TEXT,
+      competitive_significance TEXT,
+      analyzed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_recon_intel_source ON recon_intel(source, gathered_at);
     CREATE INDEX IF NOT EXISTS idx_recon_intel_industry ON recon_intel(industry, gathered_at);
     CREATE INDEX IF NOT EXISTS idx_recon_intel_source_id ON recon_intel(source, source_id);
     CREATE INDEX IF NOT EXISTS idx_recon_gather_runs_time ON recon_gather_runs(started_at);
     CREATE INDEX IF NOT EXISTS idx_recon_ai_summaries_time ON recon_ai_summaries(created_at);
+    CREATE INDEX IF NOT EXISTS idx_recon_analysis_intel ON recon_analysis(intel_id);
+    CREATE INDEX IF NOT EXISTS idx_recon_analysis_threat ON recon_analysis(threat_level, analyzed_at);
   `);
 }
 
@@ -648,6 +662,162 @@ function extractSection(text, sectionName) {
 }
 
 // ============================================================
+// PER-ITEM ANALYSIS ENGINE — analyzes individual intel items
+// Uses Claude Haiku for cost efficiency as specified in task
+// ============================================================
+
+async function analyzeIntelItem(intelItem) {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    throw new Error('ANTHROPIC_API_KEY not set');
+  }
+
+  const prompt = `You are ForgeRecon, a competitive intelligence analyst for Forgeborn. Analyze this single intelligence item and assess its competitive significance.
+
+Company context: Forgeborn builds auto repair shop management software (TorqueDesk) and MTG/TCG card scanning software (ArcaneDesk/Loupe).
+
+Intelligence item:
+Source: ${intelItem.source}
+Industry: ${intelItem.industry}
+Title: ${intelItem.title}
+Content: ${intelItem.body || 'N/A'}
+URL: ${intelItem.url || 'N/A'}
+${intelItem.subreddit ? `Subreddit: r/${intelItem.subreddit}` : ''}
+${intelItem.score ? `Score: ${intelItem.score}` : ''}
+Keywords: ${intelItem.keywords_matched || 'N/A'}
+
+Provide a structured analysis in JSON format:
+{
+  "threat_level": "low|medium|high|critical",
+  "summary": "2-3 sentence summary of competitive significance",
+  "suggested_action": "Specific recommended action or 'monitor' if no immediate action needed",
+  "forge_task_mapping": "Mention any existing TheForge task/project/feature this relates to, or 'none'",
+  "competitive_significance": "Brief explanation of why this matters (or doesn't) to our market position"
+}
+
+Be concise and actionable. Focus on genuine competitive threats/opportunities.`;
+
+  try {
+    const response = await httpPost('https://api.anthropic.com/v1/messages', {
+      model: 'claude-haiku-4-20250514',
+      max_tokens: 800,
+      messages: [{ role: 'user', content: prompt }],
+    }, {
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    });
+
+    const result = JSON.parse(response.body);
+    const analysisText = result.content?.[0]?.text || '{}';
+
+    // Parse JSON response (Claude sometimes wraps in markdown code blocks)
+    const jsonMatch = analysisText.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error('Failed to parse JSON from Claude response');
+    }
+
+    const analysis = JSON.parse(jsonMatch[0]);
+
+    return {
+      threat_level: analysis.threat_level || 'low',
+      summary: analysis.summary || '',
+      suggested_action: analysis.suggested_action || 'monitor',
+      forge_task_mapping: analysis.forge_task_mapping || 'none',
+      competitive_significance: analysis.competitive_significance || '',
+    };
+  } catch (err) {
+    console.error('[recon] Per-item analysis error:', err.message);
+    throw err;
+  }
+}
+
+async function analyzeNewIntel(options = {}) {
+  ensureTables();
+  const db = getDb();
+
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) {
+    return { error: 'ANTHROPIC_API_KEY not set — AI analysis unavailable' };
+  }
+
+  const { limit = 20, sinceLastRun = true } = options;
+
+  // Find unanalyzed intel items (new items since last analysis)
+  let sql = `
+    SELECT ri.id, ri.source, ri.industry, ri.title, ri.url, ri.body,
+           ri.author, ri.score, ri.subreddit, ri.keywords_matched, ri.gathered_at
+    FROM recon_intel ri
+    LEFT JOIN recon_analysis ra ON ri.id = ra.intel_id
+    WHERE ra.id IS NULL
+  `;
+
+  if (sinceLastRun) {
+    sql += ` AND ri.gathered_at >= (
+      SELECT COALESCE(MAX(analyzed_at), datetime('now', '-24 hours'))
+      FROM recon_analysis
+    )`;
+  }
+
+  sql += ` ORDER BY ri.gathered_at DESC LIMIT ?`;
+
+  const items = db.prepare(sql).all(limit);
+
+  if (items.length === 0) {
+    return { error: 'No new intelligence items to analyze', items_analyzed: 0 };
+  }
+
+  console.log(`[recon] Analyzing ${items.length} new intel items with Claude Haiku...`);
+
+  const insertAnalysis = db.prepare(`
+    INSERT INTO recon_analysis (intel_id, threat_level, summary, suggested_action, forge_project, competitive_significance)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  const results = [];
+  let analyzed = 0;
+  let errors = 0;
+
+  for (const item of items) {
+    try {
+      const analysis = await analyzeIntelItem(item);
+
+      insertAnalysis.run(
+        item.id,
+        analysis.threat_level,
+        analysis.summary,
+        analysis.suggested_action,
+        analysis.forge_task_mapping !== 'none' ? analysis.forge_task_mapping : null,
+        analysis.competitive_significance
+      );
+
+      results.push({
+        intel_id: item.id,
+        title: item.title,
+        threat_level: analysis.threat_level,
+        suggested_action: analysis.suggested_action,
+      });
+
+      analyzed++;
+
+      // Rate limiting - Haiku is fast but still be polite to API
+      await new Promise((r) => setTimeout(r, 1000));
+    } catch (err) {
+      errors++;
+      console.error(`[recon] Failed to analyze intel item ${item.id}:`, err.message);
+      // Continue analyzing other items even if one fails
+    }
+  }
+
+  console.log(`[recon] Per-item analysis complete: ${analyzed} analyzed, ${errors} errors`);
+
+  return {
+    items_analyzed: analyzed,
+    items_failed: errors,
+    results: results.slice(0, 10), // Return first 10 for summary
+  };
+}
+
+// ============================================================
 // FULL GATHER RUN — called by cron job
 // ============================================================
 
@@ -681,10 +851,19 @@ async function runFullGather() {
   // Run AI analysis on newly gathered items if API key is available
   if (process.env.ANTHROPIC_API_KEY) {
     try {
-      results.analysis = await analyzeIntelligence({ hours: 6, scope: 'scheduled' });
+      // Batch analysis for executive summary
+      results.batch_analysis = await analyzeIntelligence({ hours: 6, scope: 'scheduled' });
     } catch (err) {
-      results.analysis = { error: err.message };
-      console.error('[recon] AI analysis failed:', err.message);
+      results.batch_analysis = { error: err.message };
+      console.error('[recon] Batch analysis failed:', err.message);
+    }
+
+    try {
+      // Per-item analysis for threat assessment and task mapping
+      results.item_analysis = await analyzeNewIntel({ limit: 20, sinceLastRun: true });
+    } catch (err) {
+      results.item_analysis = { error: err.message };
+      console.error('[recon] Per-item analysis failed:', err.message);
     }
   }
 
@@ -697,5 +876,6 @@ module.exports = {
   gatherReddit,
   gatherNews,
   analyzeIntelligence,
+  analyzeNewIntel,
   runFullGather,
 };

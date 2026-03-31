@@ -638,4 +638,52 @@ router.post('/gather', async (req, res) => {
   }
 });
 
+// POST /api/recon/analyze-new — analyze new unanalyzed intel items (per-item with Haiku)
+router.post('/analyze-new', async (req, res) => {
+  try {
+    reconCollector.ensureTables();
+    const { limit, sinceLastRun } = req.body || {};
+    const result = await reconCollector.analyzeNewIntel({
+      limit: parseInt(limit) || 20,
+      sinceLastRun: sinceLastRun !== false,
+    });
+
+    if (result.error && result.items_analyzed === 0) {
+      return res.status(result.error.includes('ANTHROPIC_API_KEY') ? 503 : 422).json(result);
+    }
+
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/recon/item-analyses — list per-item analyses from recon_analysis table
+router.get('/item-analyses', (req, res) => {
+  try {
+    reconCollector.ensureTables();
+    const db = getDb();
+
+    const { threat_level, forge_project, limit } = req.query;
+    let sql = `
+      SELECT ra.*, ri.title, ri.source, ri.industry, ri.url
+      FROM recon_analysis ra
+      JOIN recon_intel ri ON ra.intel_id = ri.id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (threat_level) { sql += ' AND ra.threat_level = ?'; params.push(threat_level); }
+    if (forge_project) { sql += ' AND ra.forge_project IS NOT NULL'; }
+
+    sql += ' ORDER BY ra.analyzed_at DESC LIMIT ?';
+    params.push(parseInt(limit) || 50);
+
+    const rows = db.prepare(sql).all(...params);
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 module.exports = router;
