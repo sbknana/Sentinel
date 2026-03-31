@@ -346,15 +346,56 @@ async function fetchNewsFeed(feedUrl) {
   return parseRssItems(resp.body);
 }
 
+// ============================================================
+// HACKER NEWS FETCHER — uses Algolia HN Search API
+// ============================================================
+
+async function fetchHackerNewsStories(keywords, daysBack = 7) {
+  const items = [];
+  const dateFilter = Math.floor(Date.now() / 1000) - (daysBack * 86400);
+
+  for (const keyword of keywords) {
+    try {
+      const url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(keyword)}&tags=story&numericFilters=created_at_i>${dateFilter}`;
+      const resp = await httpGet(url);
+      const data = JSON.parse(resp.body);
+
+      if (data.hits && data.hits.length > 0) {
+        for (const hit of data.hits) {
+          items.push({
+            source_id: `hn_${hit.objectID}`,
+            title: hit.title || hit.story_title || '',
+            url: hit.url || `https://news.ycombinator.com/item?id=${hit.objectID}`,
+            description: hit.story_text || hit.comment_text || '',
+            author: hit.author || '',
+            score: hit.points || 0,
+            num_comments: hit.num_comments || 0,
+            published_at: hit.created_at ? new Date(hit.created_at).toISOString().replace('T', ' ').slice(0, 19) : null,
+            matched_keyword: keyword,
+          });
+        }
+      }
+
+      // Rate limiting - be polite to Algolia API
+      await new Promise((r) => setTimeout(r, 500));
+    } catch (err) {
+      console.error(`[recon] HN search error for "${keyword}":`, err.message);
+    }
+  }
+
+  return items;
+}
+
 async function gatherNews() {
   ensureTables();
   const db = getDb();
   const newsConfig = config.recon.news || {};
   const feeds = newsConfig.rss_feeds || [];
   const keywords = newsConfig.keywords || [];
+  const hnKeywords = newsConfig.hn_keywords || keywords.slice(0, 5); // Limit HN searches
 
-  if (feeds.length === 0) {
-    return { source: 'news', items_found: 0, items_new: 0, error: 'No RSS feeds configured' };
+  if (feeds.length === 0 && hnKeywords.length === 0) {
+    return { source: 'news', items_found: 0, items_new: 0, error: 'No RSS feeds or HN keywords configured' };
   }
 
   const run = db.prepare(
@@ -371,6 +412,45 @@ async function gatherNews() {
     VALUES ('news', ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
+  // Gather from Hacker News via Algolia API
+  if (hnKeywords.length > 0) {
+    try {
+      console.log(`[recon] Fetching Hacker News stories for ${hnKeywords.length} keywords...`);
+      const hnItems = await fetchHackerNewsStories(hnKeywords, 7);
+
+      for (const item of hnItems) {
+        if (!item.title) continue;
+        totalFound++;
+
+        const existing = db.prepare(
+          "SELECT id FROM recon_intel WHERE source = 'news' AND source_id = ?"
+        ).get(item.source_id);
+
+        if (existing) continue;
+
+        const combinedText = item.title + ' ' + item.description;
+        const industry = detectIndustry(combinedText);
+
+        insertIntel.run(
+          item.source_id,
+          industry,
+          item.title,
+          item.url,
+          item.description,
+          item.author || null,
+          item.matched_keyword,
+          item.published_at,
+          runId
+        );
+        totalNew++;
+      }
+    } catch (err) {
+      errors.push(`HN API: ${err.message}`);
+      console.error('[recon] Hacker News fetch error:', err.message);
+    }
+  }
+
+  // Gather from RSS/Atom feeds
   for (const feedUrl of feeds) {
     try {
       const items = await fetchNewsFeed(feedUrl);
