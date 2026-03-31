@@ -240,7 +240,6 @@ router.get('/mentions', (req, res) => {
 router.get('/pricing', (req, res) => {
   try {
     ensureTables();
-    seedDemoData();
     const db = getDb();
 
     const { industry, competitor } = req.query;
@@ -263,7 +262,6 @@ router.get('/pricing', (req, res) => {
 router.get('/reviews', (req, res) => {
   try {
     ensureTables();
-    seedDemoData();
     const db = getDb();
 
     const { industry, competitor } = req.query;
@@ -491,7 +489,6 @@ router.get('/feed', (req, res) => {
   try {
     reconCollector.ensureTables();
     ensureTables();
-    seedDemoData();
     const db = getDb();
 
     const page = Math.max(1, parseInt(req.query.page) || 1);
