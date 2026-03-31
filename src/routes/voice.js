@@ -188,9 +188,9 @@ router.post('/speak', async (req, res) => {
 //
 // Aggregates data from existing Sentinel APIs to produce a
 // spoken-word briefing covering:
-//   - Active project status (from /api/forge/projects)
-//   - Recent task activity (from /api/forge/activity)
-//   - Infrastructure health (from /api/forge/tasks)
+//   - Active project status (queries TheForge DB directly)
+//   - Recent task activity (queries TheForge DB directly)
+//   - Infrastructure health (queries TheForge DB directly)
 //   - Open questions and blockers
 //
 // Returns JSON with structured sections and a combined

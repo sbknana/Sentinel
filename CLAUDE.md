@@ -218,11 +218,7 @@ CREATE TABLE backups (
 | POST | `/api/alerts/:id/acknowledge` | Acknowledge an active alert |
 
 ### TheForge Integration
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/forge/tasks` | Active tasks across all projects (reads TheForge DB directly) |
-| GET | `/api/forge/tasks/:projectId` | Tasks for a specific project |
-| GET | `/api/forge/activity` | Recent orchestrator activity (completed tasks, decisions, session notes) |
+TheForge data is now accessed directly through Claude. Sentinel no longer provides `/api/forge/*` endpoints.
 
 ### Backups
 | Method | Path | Description |
@@ -309,8 +305,9 @@ CREATE TABLE backups (
 │   ├── collectors/
 │   │   ├── system.js          # CPU, RAM, disk, load, uptime collection
 │   │   ├── docker.js          # Docker container status collection
-│   │   ├── backup.js          # Backup recency checker
-│   │   └── forge.js           # TheForge DB reader (tasks, decisions, activity)
+│   │   ├── recon.js           # ForgeRecon RSS/news collector
+│   │   ├── github.js          # GitHub release monitor
+│   │   └── backup.js          # Backup recency checker
 │   ├── alerts/
 │   │   ├── engine.js          # Threshold evaluation + alert firing
 │   │   └── healing.js         # Self-healing: auto-restart containers
@@ -318,8 +315,8 @@ CREATE TABLE backups (
 │   │   ├── status.js          # /api/status, /api/hosts
 │   │   ├── containers.js      # /api/containers
 │   │   ├── alerts.js          # /api/alerts
-│   │   ├── forge.js           # /api/forge
 │   │   ├── backups.js         # /api/backups
+│   │   ├── voice.js           # /api/voice
 │   │   └── config.js          # /api/config
 │   └── ssh.js                 # SSH connection pool + command execution
 ├── public/
