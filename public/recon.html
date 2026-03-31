@@ -728,7 +728,7 @@
   <section class="stats-bar fade-in fade-in-delay-1">
     <div class="card stat-card">
       <div class="stat-value orange" id="statMentions">--</div>
-      <div class="stat-label">Mentions</div>
+      <div class="stat-label">Intel Items</div>
       <div class="stat-sub" id="statMentionsSub">loading</div>
     </div>
     <div class="card stat-card">
@@ -737,14 +737,14 @@
       <div class="stat-sub">new items</div>
     </div>
     <div class="card stat-card">
-      <div class="stat-value red" id="statNegative">--</div>
-      <div class="stat-label">Negative</div>
-      <div class="stat-sub">sentiment alerts</div>
+      <div class="stat-value red" id="statHigh">--</div>
+      <div class="stat-label">High Threat</div>
+      <div class="stat-sub">critical items</div>
     </div>
     <div class="card stat-card">
-      <div class="stat-value green" id="statPositive">--</div>
-      <div class="stat-label">Positive</div>
-      <div class="stat-sub">positive mentions</div>
+      <div class="stat-value yellow" id="statMedium">--</div>
+      <div class="stat-label">Medium</div>
+      <div class="stat-sub">moderate alerts</div>
     </div>
     <div class="card stat-card">
       <div class="stat-value purple" id="statCompetitors">--</div>
@@ -765,24 +765,24 @@
     <div class="chart-legend" id="chartLegend"></div>
   </section>
 
-  <!-- ====== MENTIONS FEED + REVIEWS ====== -->
+  <!-- ====== MENTIONS FEED + COMPETITOR CARDS ====== -->
   <div class="two-col fade-in fade-in-delay-3">
     <!-- Mentions Feed -->
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Latest Mentions</div>
+        <div class="card-title">Latest Intelligence</div>
         <div class="card-icon" id="mentionCount">--</div>
       </div>
       <div class="feed-container" id="mentionsFeed">
-        <div class="loading-placeholder"><div class="loading-spinner"></div><br>Loading mentions...</div>
+        <div class="loading-placeholder"><div class="loading-spinner"></div><br>Loading intelligence...</div>
       </div>
     </div>
 
-    <!-- App Store Reviews -->
+    <!-- Competitor Cards -->
     <div>
-      <div class="section-title">App Store Sentiment</div>
-      <div class="review-grid" id="reviewsGrid">
-        <div class="loading-placeholder card"><div class="loading-spinner"></div><br>Loading reviews...</div>
+      <div class="section-title">Competitor Activity</div>
+      <div class="review-grid" id="competitorsGrid">
+        <div class="loading-placeholder card"><div class="loading-spinner"></div><br>Loading competitors...</div>
       </div>
     </div>
   </div>
@@ -809,8 +809,8 @@
 
 // --- State ---
 let mentionsData = [];
-let pricingData = [];
-let reviewsData = [];
+let competitorsData = [];
+let threatsData = [];
 let trendsData = [];
 let summaryData = {};
 let activeIndustry = 'all';
@@ -894,15 +894,15 @@ async function fetchAllData() {
 
   const results = await Promise.allSettled([
     safeFetch('/api/recon/mentions' + (mentionParams ? '?' + mentionParams : '')),
-    safeFetch('/api/recon/pricing' + (industryParam ? '?' + industryParam : '')),
-    safeFetch('/api/recon/reviews' + (industryParam ? '?' + industryParam : '')),
+    safeFetch('/api/recon/competitors?limit=10'),
+    safeFetch('/api/recon/threats?limit=20'),
     safeFetch('/api/recon/trends' + (industryParam ? '?' + industryParam : '')),
     safeFetch('/api/recon/summary'),
   ]);
 
   if (results[0].status === 'fulfilled' && results[0].value) mentionsData = results[0].value;
-  if (results[1].status === 'fulfilled' && results[1].value) pricingData = results[1].value;
-  if (results[2].status === 'fulfilled' && results[2].value) reviewsData = results[2].value;
+  if (results[1].status === 'fulfilled' && results[1].value) competitorsData = results[1].value;
+  if (results[2].status === 'fulfilled' && results[2].value) threatsData = results[2].value;
   if (results[3].status === 'fulfilled' && results[3].value) trendsData = results[3].value;
   if (results[4].status === 'fulfilled' && results[4].value) summaryData = results[4].value;
 
@@ -915,8 +915,7 @@ async function fetchAllData() {
 function renderAll() {
   renderStats();
   renderMentions();
-  renderPricing();
-  renderReviews();
+  renderCompetitors();
   renderTrendChart();
 }
 
