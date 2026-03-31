@@ -8,6 +8,7 @@ const { collectAll: collectVmHealth } = require('./vm-health');
 const { collectDockerAll, collectDocker, checkContainerAlerts } = require('./docker');
 const { collectBackupStatus } = require('./backup');
 const { healCrashedContainers } = require('../alerts/healing');
+const { gatherGitHubReleases } = require('./github');
 
 module.exports = {
   collectVmHealth,
@@ -16,4 +17,5 @@ module.exports = {
   checkContainerAlerts,
   collectBackupStatus,
   healCrashedContainers,
+  gatherGitHubReleases,
 };

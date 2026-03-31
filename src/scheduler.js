@@ -86,7 +86,8 @@ function start() {
         const results = await runFullGather();
         const redditNew = results.reddit?.items_new || 0;
         const newsNew = results.news?.items_new || 0;
-        console.log(`[scheduler] ForgeRecon gather: reddit=${redditNew} new, news=${newsNew} new`);
+        const githubNew = results.github?.items_new || 0;
+        console.log(`[scheduler] ForgeRecon gather: reddit=${redditNew} new, news=${newsNew} new, github=${githubNew} new`);
       } catch (err) {
         console.error('[scheduler] ForgeRecon gather error:', err.message);
       }
@@ -99,7 +100,8 @@ function start() {
         .then((results) => {
           const redditNew = results.reddit?.items_new || 0;
           const newsNew = results.news?.items_new || 0;
-          console.log(`[scheduler] Initial ForgeRecon: reddit=${redditNew} new, news=${newsNew} new`);
+          const githubNew = results.github?.items_new || 0;
+          console.log(`[scheduler] Initial ForgeRecon: reddit=${redditNew} new, news=${newsNew} new, github=${githubNew} new`);
         })
         .catch((err) => console.error('[scheduler] Initial ForgeRecon error:', err.message));
     }, 10000);

@@ -669,6 +669,15 @@ async function runFullGather() {
     console.error('[recon] News gather failed:', err.message);
   }
 
+  // GitHub release monitoring
+  try {
+    const { gatherGitHubReleases } = require('./github');
+    results.github = await gatherGitHubReleases();
+  } catch (err) {
+    results.github = { error: err.message };
+    console.error('[recon] GitHub gather failed:', err.message);
+  }
+
   // Run AI analysis on newly gathered items if API key is available
   if (process.env.ANTHROPIC_API_KEY) {
     try {
