@@ -201,23 +201,32 @@ function seedDemoData() {
 // API ENDPOINTS
 // ============================================================
 
-// GET /api/recon/mentions — recent mentions with optional filters
+// GET /api/recon/mentions — recent mentions from recon_intel with optional filters
 router.get('/mentions', (req, res) => {
   try {
-    ensureTables();
-    seedDemoData();
+    reconCollector.ensureTables();
     const db = getDb();
 
     const { industry, source, product, unread, limit } = req.query;
-    let sql = 'SELECT * FROM recon_mentions WHERE 1=1';
+    let sql = `
+      SELECT
+        ri.id, ri.source, ri.industry, ri.title, ri.url,
+        ri.body as summary, ri.author, ri.score,
+        ri.sentiment, ri.is_read, ri.is_actionable,
+        ri.gathered_at as published_at, ri.keywords_matched as product,
+        ra.threat_level, ra.summary as ai_summary
+      FROM recon_intel ri
+      LEFT JOIN recon_analysis ra ON ri.id = ra.intel_id
+      WHERE 1=1
+    `;
     const params = [];
 
-    if (industry) { sql += ' AND industry = ?'; params.push(industry); }
-    if (source) { sql += ' AND source = ?'; params.push(source); }
-    if (product) { sql += ' AND product = ?'; params.push(product); }
-    if (unread === '1') { sql += ' AND is_read = 0'; }
+    if (industry) { sql += ' AND ri.industry = ?'; params.push(industry); }
+    if (source) { sql += ' AND ri.source = ?'; params.push(source); }
+    if (product) { sql += ' AND ri.keywords_matched LIKE ?'; params.push('%' + product + '%'); }
+    if (unread === '1') { sql += ' AND ri.is_read = 0'; }
 
-    sql += ' ORDER BY published_at DESC LIMIT ?';
+    sql += ' ORDER BY ri.gathered_at DESC LIMIT ?';
     params.push(parseInt(limit) || 50);
 
     const rows = db.prepare(sql).all(...params);
@@ -307,47 +316,74 @@ router.get('/trends', (req, res) => {
   }
 });
 
-// GET /api/recon/summary — overview counts
+// GET /api/recon/summary — overview counts from TheForge recon_intel & recon_analysis
 router.get('/summary', (req, res) => {
   try {
-    ensureTables();
-    seedDemoData();
+    reconCollector.ensureTables();
     const db = getDb();
 
-    const total = db.prepare('SELECT COUNT(*) as c FROM recon_mentions').get().c;
-    const unread = db.prepare('SELECT COUNT(*) as c FROM recon_mentions WHERE is_read = 0').get().c;
-    const actionable = db.prepare('SELECT COUNT(*) as c FROM recon_mentions WHERE is_actionable = 1').get().c;
+    // Query from real recon_intel table instead of demo data
+    let total = 0;
+    let unread = 0;
+    let actionable = 0;
+    let byIndustry = [];
+    let bySource = [];
+    let bySentiment = [];
+    let competitorCount = 0;
+    let threatStats = { high: 0, medium: 0, low: 0 };
 
-    const byIndustry = db.prepare(`
-      SELECT industry, COUNT(*) as count
-      FROM recon_mentions
-      GROUP BY industry
-    `).all();
+    try {
+      total = db.prepare('SELECT COUNT(*) as c FROM recon_intel').get().c;
+      unread = db.prepare('SELECT COUNT(*) as c FROM recon_intel WHERE is_read = 0').get().c;
+      actionable = db.prepare('SELECT COUNT(*) as c FROM recon_intel WHERE is_actionable = 1').get().c;
 
-    const bySource = db.prepare(`
-      SELECT source, COUNT(*) as count
-      FROM recon_mentions
-      GROUP BY source
-    `).all();
+      byIndustry = db.prepare(`
+        SELECT industry, COUNT(*) as count
+        FROM recon_intel
+        WHERE industry IS NOT NULL
+        GROUP BY industry
+      `).all();
 
-    const bySentiment = db.prepare(`
-      SELECT sentiment, COUNT(*) as count
-      FROM recon_mentions
-      GROUP BY sentiment
-    `).all();
+      bySource = db.prepare(`
+        SELECT source, COUNT(*) as count
+        FROM recon_intel
+        GROUP BY source
+      `).all();
 
-    const competitorCount = db.prepare('SELECT COUNT(DISTINCT competitor) as c FROM recon_pricing').get().c;
-    const reviewCount = db.prepare('SELECT COUNT(*) as c FROM recon_reviews').get().c;
+      // Get threat level distribution from recon_analysis
+      const threats = db.prepare(`
+        SELECT threat_level, COUNT(*) as count
+        FROM recon_analysis
+        GROUP BY threat_level
+      `).all();
+
+      threats.forEach(t => {
+        if (t.threat_level === 'high' || t.threat_level === 'critical') threatStats.high += t.count;
+        else if (t.threat_level === 'medium') threatStats.medium += t.count;
+        else threatStats.low += t.count;
+      });
+
+      // Count unique competitors from forge_project field
+      competitorCount = db.prepare(`
+        SELECT COUNT(DISTINCT forge_project) as c
+        FROM recon_analysis
+        WHERE forge_project IS NOT NULL
+      `).get().c || 0;
+    } catch (e) {
+      console.warn('Error querying recon tables:', e.message);
+    }
 
     res.json({
       total_mentions: total,
       unread_mentions: unread,
       actionable_mentions: actionable,
       competitors_tracked: competitorCount,
-      review_sources: reviewCount,
+      threat_high: threatStats.high,
+      threat_medium: threatStats.medium,
+      threat_low: threatStats.low,
       by_industry: byIndustry,
       by_source: bySource,
-      by_sentiment: bySentiment,
+      by_threat: threats || [],
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -680,6 +716,95 @@ router.get('/item-analyses', (req, res) => {
     params.push(parseInt(limit) || 50);
 
     const rows = db.prepare(sql).all(...params);
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/recon/threats — high/critical threat items
+router.get('/threats', (req, res) => {
+  try {
+    reconCollector.ensureTables();
+    const db = getDb();
+
+    const { limit } = req.query;
+    const sql = `
+      SELECT
+        ri.id, ri.source, ri.industry, ri.title, ri.url,
+        ri.body as summary, ri.author, ri.score,
+        ri.gathered_at as published_at,
+        ra.threat_level, ra.summary as ai_summary,
+        ra.suggested_action, ra.forge_project
+      FROM recon_intel ri
+      JOIN recon_analysis ra ON ri.id = ra.intel_id
+      WHERE ra.threat_level IN ('high', 'critical')
+      ORDER BY
+        CASE ra.threat_level
+          WHEN 'critical' THEN 1
+          WHEN 'high' THEN 2
+          ELSE 3
+        END,
+        ri.gathered_at DESC
+      LIMIT ?
+    `;
+
+    const rows = db.prepare(sql).all(parseInt(limit) || 20);
+    res.json(rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/recon/competitors — latest intel per competitor/project
+router.get('/competitors', (req, res) => {
+  try {
+    reconCollector.ensureTables();
+    const db = getDb();
+
+    const { limit } = req.query;
+
+    // Get latest intel item per forge_project
+    const sql = `
+      SELECT
+        ra.forge_project as competitor,
+        COUNT(DISTINCT ri.id) as mention_count,
+        MAX(ri.gathered_at) as last_mention,
+        SUM(CASE WHEN ra.threat_level IN ('high', 'critical') THEN 1 ELSE 0 END) as high_threats,
+        GROUP_CONCAT(DISTINCT ri.industry) as industries,
+        (
+          SELECT ri2.title
+          FROM recon_intel ri2
+          JOIN recon_analysis ra2 ON ri2.id = ra2.intel_id
+          WHERE ra2.forge_project = ra.forge_project
+          ORDER BY ri2.gathered_at DESC
+          LIMIT 1
+        ) as latest_title,
+        (
+          SELECT ri2.url
+          FROM recon_intel ri2
+          JOIN recon_analysis ra2 ON ri2.id = ra2.intel_id
+          WHERE ra2.forge_project = ra.forge_project
+          ORDER BY ri2.gathered_at DESC
+          LIMIT 1
+        ) as latest_url,
+        (
+          SELECT ra2.summary
+          FROM recon_intel ri2
+          JOIN recon_analysis ra2 ON ri2.id = ra2.intel_id
+          WHERE ra2.forge_project = ra.forge_project
+          ORDER BY ri2.gathered_at DESC
+          LIMIT 1
+        ) as latest_summary
+      FROM recon_analysis ra
+      JOIN recon_intel ri ON ra.intel_id = ri.id
+      WHERE ra.forge_project IS NOT NULL
+      GROUP BY ra.forge_project
+      ORDER BY last_mention DESC
+      LIMIT ?
+    `;
+
+    const rows = db.prepare(sql).all(parseInt(limit) || 10);
     res.json(rows);
   } catch (e) {
     res.status(500).json({ error: e.message });

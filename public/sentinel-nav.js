@@ -9,7 +9,6 @@
   'use strict';
 
   const TABS = [
-    { id: 'nexus',  label: 'Nexus',  icon: '\u2B21', href: '/nexus.html', desc: 'Command Center' },
     { id: 'guard',  label: 'Guard',  icon: '\uD83D\uDEE1\uFE0F', href: '/guard.html', desc: 'Security' },
     { id: 'recon',  label: 'Recon',  icon: '\uD83D\uDD2D', href: '/recon.html', desc: 'Intelligence' },
     { id: 'voice',  label: 'Voice',  icon: '\uD83C\uDF99\uFE0F', href: '/voice.html', desc: 'AI Command' },
@@ -18,7 +17,7 @@
   // Detect current page
   const path = window.location.pathname;
   function getActiveId() {
-    if (path === '/' || path === '/index.html') return 'nexus';
+    if (path === '/' || path === '/index.html') return 'guard';
     for (const t of TABS) {
       if (path === t.href) return t.id;
     }
@@ -295,7 +294,7 @@
 
     // Brand
     inner.innerHTML = `
-      <a href="/nexus.html" class="sentinel-nav-brand" title="Sentinel - Forgeborn Infrastructure">
+      <a href="/guard.html" class="sentinel-nav-brand" title="Sentinel - Forgeborn Infrastructure">
         <div class="sentinel-nav-brand-icon">S</div>
         <div>
           <div class="sentinel-nav-brand-text">Sentinel</div>

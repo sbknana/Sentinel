@@ -1,153 +1,163 @@
-# Security Review: Sentinel — ForgeRecon RSS/News Aggregator Collector
+# Security Review: ForgeRecon — RSS/News Aggregator Collector (Go Codebase)
 Date: 2026-03-31
 Reviewer: SecurityReviewer Agent
 Task: #1780 (project_id: 26)
+Repo: /srv/forge-share/AI_Stuff/ForgeRecon/
 Tools: grep-based scanning (semgrep not available in this environment)
 
 ## Summary
 
-Security review of the ForgeRecon RSS/news aggregator collector (`src/collectors/recon.js`) and its API route layer (`src/routes/recon.js`). Found **10 findings (0 Critical, 1 High, 3 Medium, 3 Low, 3 Info)**. The primary concern is the complete absence of authentication on all API endpoints, including the `/api/recon/gather` endpoint that triggers outbound HTTP requests (SSRF potential) and the `/api/recon/analyze` endpoint that invokes the Anthropic API using a server-side API key.
+Security review of the ForgeRecon Go-based competitive intelligence collector. The codebase includes Reddit scraping (`internal/collectors/reddit.go`), GitHub release monitoring (`internal/collectors/github.go`), database layer (`internal/db/`), configuration (`internal/config/config.go`), and daemon entry point (`cmd/forgerecon/main.go`). Found **10 findings (0 Critical, 1 High, 3 Medium, 3 Low, 3 Info)**. The primary concern is the unauthenticated health check endpoint that binds to all interfaces, and SSRF-adjacent issues with competitor URLs from the database being used unvalidated in outbound HTTP requests.
 
 ## Findings
 
-### [FR-01] HIGH — No authentication on any Sentinel endpoint including gather/analyze triggers
+### [FR-01] HIGH — Health check HTTP server binds to all interfaces with no authentication
 
-- **File:** `src/server.js:28-39`
+- **File:** `cmd/forgerecon/main.go:288` (`http.ListenAndServe(addr, nil)`)
 - **Source:** manual review
-- **Impact:** Any network-accessible client can trigger intelligence gathering (`POST /api/recon/gather`), which makes outbound HTTP requests to Reddit, Hacker News Algolia, and user-configured RSS feeds using the server's IP. Any client can trigger AI analysis (`POST /api/recon/analyze`), consuming the ANTHROPIC_API_KEY budget. Any client can read all gathered intelligence, competitive pricing data, and AI summaries. Combined: unauthenticated SSRF trigger + API cost exhaustion + competitive intelligence exfiltration.
-- **Evidence:** `server.js` mounts all route handlers with zero middleware. No auth check exists anywhere in the codebase (grep for `auth|middleware|session|login|token|bearer` returns zero auth-related hits outside data field names).
-- **Fix:** Add authentication middleware (API key, session, or IP allowlist) to all `/api/recon/*` endpoints. At minimum, restrict `POST /gather` and `POST /analyze` to localhost or authenticated users.
+- **Impact:** The health check endpoint binds to `:<port>` (all interfaces) with zero authentication. While `/health` itself is low-risk, `http.DefaultServeMux` is used (via `http.HandleFunc`), which means any other code that registers handlers on `DefaultServeMux` (including Go's built-in `pprof` if imported anywhere) would also be exposed. More critically, this server has **no timeouts** — no `ReadTimeout`, `WriteTimeout`, or `IdleTimeout` — making it vulnerable to Slowloris-style denial of service attacks. An attacker can open connections and hold them indefinitely, exhausting file descriptors (even with the 65536 limit in the systemd service file).
+- **Evidence:** `main.go:288`: `http.ListenAndServe(addr, nil)` — uses `DefaultServeMux`, no timeouts. The systemd service file binds to port 3003 with no firewall rules visible. `http.HandleFunc("/health", ...)` at line 277.
+- **Fix:** Use `http.Server` with explicit timeouts and a dedicated `ServeMux`:
+```go
+mux := http.NewServeMux()
+mux.HandleFunc("/health", healthHandler)
+srv := &http.Server{
+    Addr:         addr,
+    Handler:      mux,
+    ReadTimeout:  5 * time.Second,
+    WriteTimeout: 5 * time.Second,
+    IdleTimeout:  30 * time.Second,
+}
+```
+Bind to `127.0.0.1:<port>` if external access is not required.
 
-### [FR-02] MEDIUM — SSRF via config-controlled RSS feed URLs with no URL validation
+### [FR-02] MEDIUM — GitHub API URL constructed with unescaped owner/repo from database
 
-- **File:** `src/collectors/recon.js:342-346` (fetchNewsFeed), `src/collectors/recon.js:454` (feed iteration)
+- **File:** `internal/collectors/github.go:200,237`
 - **Source:** manual review
-- **Impact:** RSS feed URLs from `config.json` (`recon.news.rss_feeds` array) are fetched without any validation against internal/private IP ranges. If an attacker can modify config.json (file-level access or via a config API if one exists), they can point feeds at `http://169.254.169.254/latest/meta-data/` (cloud metadata), `http://localhost:3000/api/...` (internal APIs), or other internal services. The `httpGet` function at line 85 follows whatever URL is given, and line 344 only upgrades `http://` to `https://` — it does not validate the hostname.
-- **Evidence:** `fetchNewsFeed(feedUrl)` at line 342 accepts any URL. `httpGet(url)` at line 85 creates an HTTPS request to whatever hostname is provided. No blocklist for private IP ranges (10.x, 172.16-31.x, 192.168.x, 127.x, 169.254.x, fd00::/8).
-- **Fix:** Validate all outbound URLs against a private-IP blocklist before making HTTP requests. Resolve hostnames and check the resolved IP is not in RFC 1918/link-local/loopback ranges.
+- **Impact:** `fetchReleases` and `fetchTags` construct API URLs via `fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo)`. The `owner` and `repo` values come from `extractGitHubRepo()` which splits the URL path — they are not URL-encoded. If a competitor's domain field in TheForge contains a crafted path (e.g., `github.com/owner/repo%2F..%2F..%2Forgs%2Fvictim`), the resulting URL could target an unintended API endpoint. While `url.Parse()` in `extractGitHubRepo` does decode percent-encoding, the split on `/` happens *after* parsing, so a `%2F` in the original URL would survive as a `/` in the path parts, causing `parts[1]` to be just `repo` (the `%2F` becomes a real slash creating extra path segments). However, an attacker controlling the `competitors` table in TheForge could inject arbitrary GitHub API paths.
+- **Evidence:** `github.go:200`: `url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo)` — no `url.PathEscape()` on owner/repo. `github.go:132`: `parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")` — splits decoded path.
+- **Fix:** Apply `url.PathEscape()` to both `owner` and `repo` before constructing API URLs, or validate that they match `^[a-zA-Z0-9._-]+$`.
 
-### [FR-03] MEDIUM — ReDoS risk in XML parsing regex
+### [FR-03] MEDIUM — Unbounded HTTP response body consumption in all collectors
 
-- **File:** `src/collectors/recon.js:308` (getTag inner function), `src/collectors/recon.js:325` (Atom getTag)
+- **File:** `internal/collectors/github.go:223-224,254-255`, `internal/collectors/reddit.go:133-134`
 - **Source:** manual review
-- **Impact:** The `getTag` function constructs a regex dynamically: `new RegExp('<${tag}[^>]*>(?:<!\[CDATA\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>', 'i')`. The `([\\s\\S]*?)` with the optional `(?:\\]\\]>)?` creates a pattern where on malformed XML (e.g., an opening CDATA but no closing bracket), the regex engine may backtrack extensively. Additionally, `tag` comes from hardcoded strings so there's no injection risk there, but the overall pattern applied to large malicious XML payloads from external RSS feeds (attacker-controlled content) could cause CPU exhaustion.
-- **Evidence:** The HTML strip regex at line 314 `/<[^>]+>/g` is safe (non-backtracking), but the CDATA regex is the concern. A 500KB feed body with pathological CDATA fragments could stall the event loop.
-- **Fix:** Use a streaming XML parser or add a response body size limit to `httpGet`. Alternatively, limit RSS response size to a reasonable maximum (e.g., 1MB) and add a regex timeout or pre-strip CDATA before tag extraction.
-
-### [FR-04] MEDIUM — Unbounded response body accumulation in httpGet/httpPost
-
-- **File:** `src/collectors/recon.js:101-102` (httpGet data accumulation), `src/collectors/recon.js:142-143` (httpPost)
-- **Source:** manual review
-- **Impact:** `httpGet` accumulates the entire HTTP response body as a string in memory with `data += chunk` (line 102) with no size limit. A malicious or misconfigured RSS feed could return a multi-gigabyte response, causing OOM on the Sentinel process. The 15-second timeout at line 98 limits time but not data volume — a fast server could push hundreds of MB within the timeout.
-- **Evidence:** No `maxContentLength`, no check on `res.headers['content-length']`, no incremental size tracking on the `data` variable.
-- **Fix:** Add a response body size limit (e.g., 2MB). Track accumulated size in the `data` handler and destroy the request if it exceeds the limit:
-```js
-let size = 0;
-res.on('data', (chunk) => {
-  size += chunk.length;
-  if (size > MAX_RESPONSE_SIZE) { req.destroy(); reject(new Error('Response too large')); return; }
-  data += chunk;
-});
+- **Impact:** Error paths use `io.ReadAll(resp.Body)` to read error response bodies with no size limit. A malicious or compromised upstream (GitHub API, Reddit API) could return a multi-gigabyte error response body, causing OOM. The JSON decoding paths (`json.NewDecoder(resp.Body).Decode(...)`) are also unbounded — a malicious response with a massive JSON payload will be fully loaded into memory. The 30-second timeout on the HTTP client limits time but not data volume.
+- **Evidence:** `github.go:223`: `body, _ := io.ReadAll(resp.Body)` — no limit. `github.go:254`: same pattern. `reddit.go:133`: `body, _ := io.ReadAll(resp.Body)` — same. `json.NewDecoder` at `reddit.go:138`, `github.go:228`, `github.go:259` — all unbounded.
+- **Fix:** Use `io.LimitReader(resp.Body, maxSize)` before `io.ReadAll` calls and wrap `resp.Body` with `io.LimitReader` before passing to `json.NewDecoder`:
+```go
+limitedBody := io.LimitReader(resp.Body, 10*1024*1024) // 10MB max
+if err := json.NewDecoder(limitedBody).Decode(&result); err != nil { ... }
 ```
 
-### [FR-05] LOW — Weak deduplication for RSS items uses truncated base64 of URL
+### [FR-04] MEDIUM — In-memory seenPostIDs map grows unboundedly across daemon lifecycle
 
-- **File:** `src/collectors/recon.js:468`
+- **File:** `internal/collectors/reddit.go:47,67,179`
 - **Source:** manual review
-- **Impact:** RSS feed items are deduplicated by `Buffer.from(item.url || item.title).toString('base64').slice(0, 40)`. Base64-encoding a URL and truncating to 40 chars creates collision risk: two different URLs that share a common prefix (up to ~30 decoded bytes) would produce the same `source_id`, causing one to be silently dropped. For example, `https://example.com/article/12345` and `https://example.com/article/12346` would produce identical 40-char base64 prefixes.
-- **Evidence:** `const sourceId = Buffer.from(item.url || item.title).toString('base64').slice(0, 40);` — base64 encoding of 30 bytes = 40 chars, so any URL sharing the first 30 bytes produces a collision.
-- **Fix:** Use a proper hash function for deduplication: `crypto.createHash('sha256').update(item.url || item.title).digest('hex').slice(0, 40)`. SHA-256 prefix collision at 40 hex chars (160 bits) is astronomically unlikely.
-
-### [FR-06] LOW — Atom feed author extraction logic bug
-
-- **File:** `src/collectors/recon.js:334`
-- **Source:** manual review
-- **Impact:** For Atom feeds, the author extraction is: `author: getTag('author') ? getTag('name') : ''`. This calls `getTag('author')` as a truthiness check, then calls `getTag('name')` to extract the actual value. But `getTag('name')` searches for a `<name>` tag anywhere in the `<entry>` block, not specifically inside the `<author>` element. If the entry has a `<name>` tag outside of `<author>` (some Atom feeds have `<name>` inside `<category>` or other elements), the wrong value is extracted. Additionally, `getTag` is called twice for 'author' — once to check existence, once discarded.
-- **Evidence:** Line 334: `author: getTag('author') ? getTag('name') : ''` — `getTag('author')` returns the inner text of `<author>`, which in proper Atom is itself an element containing `<name>`. The regex would return the raw inner XML of `<author>` (including `<name>...</name>`), which is truthy. Then `getTag('name')` grabs the first `<name>` in the entire entry block.
-- **Fix:** Extract author name from within the author element specifically, or parse the inner content of the `<author>` tag to find the `<name>` child.
-
-### [FR-07] LOW — parseInt without radix on user-controlled query parameters
-
-- **File:** `src/routes/recon.js:221,284,462,597`
-- **Source:** manual grep
-- **Impact:** Multiple `parseInt(req.query.limit)` and `parseInt(req.query.days)` calls lack the radix parameter. While this is defensively handled by the `|| defaultValue` fallback, `parseInt` without radix can produce unexpected results for inputs starting with `0x` (hex) or `0` (octal in old engines). In practice, modern V8 defaults to base 10, making this a code quality concern rather than an active exploit.
-- **Evidence:** Lines 221, 284, 462, 597 all use `parseInt(value) || default` without radix 10.
-- **Fix:** Always pass radix 10: `parseInt(value, 10) || default`.
-
-### [FR-08] INFO — npm audit: 2 vulnerabilities (1 high, 1 low)
-
-- **File:** `package.json` (dependencies)
-- **Source:** `npm audit`
-- **Impact:** `path-to-regexp` (transitive via Express) has a HIGH severity ReDoS vulnerability (GHSA-37ch-88jc-xwx2) — an attacker could craft route parameters to cause CPU exhaustion. `qs` (transitive via Express) has a LOW severity arrayLimit bypass (GHSA-w7fw-mjwx-w883). Both are fixable via `npm audit fix`.
-- **Evidence:** `npm audit` output shows 2 vulnerabilities. Express 4.21.0 pulls vulnerable transitive deps.
-- **Fix:** Run `npm audit fix`. The path-to-regexp ReDoS is particularly relevant since all route parameters are exposed without authentication.
-
-### [FR-09] INFO — No security headers on Express responses
-
-- **File:** `src/server.js:22-26`
-- **Source:** manual review
-- **Impact:** The Express app has no security headers configured. No `Strict-Transport-Security`, no `X-Content-Type-Options`, no `X-Frame-Options`, no `Content-Security-Policy`. The static file serving at line 26 serves the public directory without any CSP. If the dashboard renders user-controlled content (e.g., RSS feed titles in the UI), stored XSS is possible without CSP protection.
-- **Evidence:** `server.js` middleware section only has `express.json()` and `express.static()`. No helmet, no manual security headers.
-- **Fix:** Add security headers middleware. Use `helmet` package or manually set headers:
-```js
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Content-Security-Policy', "default-src 'self'");
-  next();
-});
+- **Impact:** `RedditCollector.seenPostIDs` is a `map[string]bool` that grows with every Reddit post stored. In `serveCommand()` (daemon mode), the same `RedditCollector` instance is reused across all runs (created once at `main.go:303`). Over weeks/months of operation, this map will accumulate every post ID ever seen, consuming increasing memory. With 8 subreddits × 100 posts × runs every 2 hours, this grows by ~2.3K entries/day, ~850K entries/year. Each entry is ~50 bytes (string + bool + map overhead) = ~40MB/year. Not critical, but a slow leak that will eventually degrade performance.
+- **Evidence:** `reddit.go:67`: `seenPostIDs: make(map[string]bool)` — never pruned. `reddit.go:179`: `rc.seenPostIDs[postData.ID] = true` — only ever adds, never removes.
+- **Fix:** Implement a bounded cache (LRU or time-based eviction). Since dedup also happens in the database via INSERT (the schema has no UNIQUE constraint on source_url, but duplicate inserts would create duplicate records), the in-memory dedup is the only layer. Add a max capacity or periodic pruning:
+```go
+if len(rc.seenPostIDs) > 50000 {
+    rc.seenPostIDs = make(map[string]bool)
+}
 ```
 
-### [FR-10] INFO — RSS/Atom feed content stored without sanitization (stored XSS vector)
+### [FR-05] LOW — Tag SHA truncation in GitHub tag-to-release conversion may panic
 
-- **File:** `src/collectors/recon.js:314,332-333` (HTML strip), `src/routes/recon.js:224` (JSON response)
+- **File:** `internal/collectors/github.go:165`
 - **Source:** manual review
-- **Impact:** RSS feed descriptions are partially sanitized by `.replace(/<[^>]+>/g, '')` (line 314) to strip HTML tags, but this regex-based strip is incomplete — it doesn't handle unclosed tags, HTML entities, or edge cases like `<img src=x onerror=alert(1)` where the regex removes the tag but the `onerror` attribute content persists. The title, author, and URL fields from RSS feeds are stored completely unsanitized. If the Sentinel dashboard renders these fields without output escaping (e.g., via `innerHTML`), stored XSS is possible.
-- **Evidence:** `item.title` at lines 311, 329 is stored raw. `item.url` is stored raw. `item.author` is stored raw. Only `description` gets the incomplete regex strip.
-- **Fix:** Sanitize all external text content before storage or ensure the frontend renders all feed data as text content (not innerHTML). For defense-in-depth, sanitize server-side using a proper HTML sanitizer like DOMPurify (with jsdom) or escape HTML entities on storage.
+- **Impact:** `tag.Commit.SHA[:7]` will panic with an index-out-of-range if the SHA field is empty or shorter than 7 characters. The GitHub Tags API should always return a full 40-character SHA, but defensive code should handle edge cases (e.g., API response truncation, future API changes).
+- **Evidence:** `github.go:165`: `Body: fmt.Sprintf("Tag %s (commit: %s)", tag.Name, tag.Commit.SHA[:7])` — no length check.
+- **Fix:** Add a bounds check: `sha := tag.Commit.SHA; if len(sha) > 7 { sha = sha[:7] }`.
+
+### [FR-06] LOW — isNewRelease uses naive string comparison for version detection
+
+- **File:** `internal/collectors/github.go:290-298`
+- **Source:** manual review
+- **Impact:** `isNewRelease` compares the current release's `TagName` against the last known tag name with simple string equality (`release.TagName != lastKnown`). This means: (1) if releases are returned out of order, the "first different" one is treated as new even if it's older; (2) all releases whose tag differs from `lastKnown` are treated as new, not just those published after. The `getLastKnownRelease` function at line 267 fetches 100 recent items to find the last known version, which is a reasonable approach, but the comparison logic means multiple older releases will be re-stored as "new" on each run until the database is populated.
+- **Evidence:** `github.go:297`: `return release.TagName != lastKnown` — no date comparison, no semantic version comparison.
+- **Fix:** Compare `PublishedAt` timestamps or use the `created_at` from the database to skip releases older than the last known one.
+
+### [FR-07] LOW — Systemd service file has empty ANTHROPIC_API_KEY placeholder
+
+- **File:** `deploy/forgerecon.service:14`
+- **Source:** manual review
+- **Impact:** `Environment="ANTHROPIC_API_KEY="` sets the key to an empty string. The code at `config.go:62-63` checks `os.Getenv("ANTHROPIC_API_KEY")` and returns an error if empty, so AI analysis will always be skipped with this default. This is a deployment footgun — the service file template should either use `EnvironmentFile=` pointing to a secrets file, or include a clear comment that the value must be filled in. Committing even an empty key pattern to git normalizes the practice of putting secrets in service files.
+- **Evidence:** `forgerecon.service:14`: `Environment="ANTHROPIC_API_KEY="` — empty value committed to git.
+- **Fix:** Replace with `EnvironmentFile=/etc/forgerecon/env` and document that the env file should contain `ANTHROPIC_API_KEY=sk-...`. Remove the `Environment=` line from the committed service file.
+
+### [FR-08] INFO — No deduplication constraint on recon_intel table
+
+- **File:** `internal/db/migrations.go:13-27`
+- **Source:** manual review
+- **Impact:** The `recon_intel` table has no UNIQUE constraint on `(source, source_url)` or any other dedup key. While the Reddit collector uses an in-memory `seenPostIDs` map, this only deduplicates within a single daemon process lifetime (resets on restart). The GitHub collector uses `isNewRelease` logic that compares against the last 100 records, but concurrent runs or restarts could produce duplicate entries. The RSS collector (when implemented) would need its own dedup.
+- **Evidence:** `migrations.go:13-27`: CREATE TABLE has no UNIQUE constraints beyond the `id` primary key.
+- **Fix:** Add `UNIQUE(source, source_url)` or a separate dedup column with a unique index. Use `INSERT OR IGNORE` or `ON CONFLICT` to handle duplicates gracefully.
+
+### [FR-09] INFO — Go 1.26 and all dependencies appear clean
+
+- **File:** `go.mod`
+- **Source:** manual review
+- **Impact:** Go 1.26 is current. `modernc.org/sqlite v1.34.2` is a pure-Go SQLite implementation with no known CVEs. `gopkg.in/yaml.v3 v3.0.1` is past the CVE-2022-28948 fix. All indirect dependencies are at reasonable versions. No `govulncheck` available to confirm, but manual review shows no known vulnerable versions.
+- **Evidence:** `go.mod`: Go 1.26, modernc.org/sqlite v1.34.2, gopkg.in/yaml.v3 v3.0.1. All indirect deps are transitive from these two.
+- **Fix:** None required. Periodically run `govulncheck` when available.
+
+### [FR-10] INFO — Database file stored in world-readable path with no encryption
+
+- **File:** `forgerecon.yaml:8`, `deploy/forgerecon.service:30`
+- **Source:** manual review
+- **Impact:** The ForgeRecon SQLite database is at `/srv/forge-share/AI_Stuff/ForgeRecon/data/forgerecon.db`. The systemd service grants `ReadWritePaths` to this directory. The parent path `/srv/forge-share` suggests a shared filesystem. If other users or services on the same system can access this path, they can read all gathered competitive intelligence data. The TheForge database at `/srv/forge-share/AI_Stuff/TheForge/theforge.db` is opened read-only, but its contents (competitors, projects) are accessible to anyone who can read the file.
+- **Evidence:** `forgerecon.yaml:5`: `theforge_db: "/srv/forge-share/AI_Stuff/TheForge/theforge.db"`. `forgerecon.yaml:8`: `recon_db: "/srv/forge-share/AI_Stuff/ForgeRecon/data/forgerecon.db"`. Both on a shared filesystem.
+- **Fix:** Ensure directory permissions are `0750` or stricter. Consider using `0600` for the database files. If the shared filesystem is intentionally shared, document the access model.
 
 ## Files Reviewed
 
-- `src/collectors/recon.js` (693 lines — full read)
-- `src/routes/recon.js` (641 lines — full read)
-- `src/server.js` (94 lines — full read)
-- `src/config.js` (36 lines — full read)
-- `src/ssh.js` (94 lines — full read)
-- `src/routes/forge.js:300-339` (partial — agent endpoint)
-- `package.json` (25 lines — full read)
+- `cmd/forgerecon/main.go` (396 lines — full read)
+- `internal/collectors/reddit.go` (246 lines — full read)
+- `internal/collectors/github.go` (428 lines — full read)
+- `internal/config/config.go` (88 lines — full read)
+- `internal/db/db.go` (251 lines — full read)
+- `internal/db/migrations.go` (47 lines — full read)
+- `internal/models/models.go` (56 lines — full read)
+- `forgerecon.yaml` (27 lines — full read)
+- `deploy/forgerecon.service` (38 lines — full read)
+- `go.mod` (25 lines — full read)
 
 ## Scanning Results
 
-- Semgrep: not available in this environment
-- Manual grep: 6 pattern scans (command injection, hardcoded secrets, SQL injection, path traversal, eval/exec, auth checks)
-- npm audit: 2 vulnerabilities (1 HIGH path-to-regexp ReDoS, 1 LOW qs arrayLimit)
-- Manual review: 7 files inspected
+- Semgrep: not available in this environment (no pip/pip3)
+- govulncheck: not available in this environment
+- Manual grep: pattern scans for hardcoded secrets, SQL injection, command injection, eval/exec, path traversal
+- Manual review: 10 files inspected (entire Go codebase)
 
 ## Positive Observations
 
-1. **SQL is fully parameterized** — all `db.prepare()` calls use `?` placeholders, zero string interpolation in SQL. PASS.
-2. **Reddit subreddit names are URL-encoded** — `encodeURIComponent(subreddit)` at line 190 prevents URL injection. PASS.
-3. **HN keywords are URL-encoded** — `encodeURIComponent(keyword)` at line 359. PASS.
-4. **Graceful shutdown** — proper SIGTERM/SIGINT handling in server.js. PASS.
-5. **Rate limiting between external requests** — polite delays (500ms–1500ms) between API calls. PASS.
-6. **Body size truncation** — `.slice(0, 2000)` on post bodies and descriptions limits stored content size. PASS.
-7. **HTTP timeout** — 15s on GET, 60s on POST prevents indefinite hangs. PASS.
-8. **Deduplication exists** — source_id-based dedup prevents duplicate storage (though the hash is weak, FR-05).
-9. **LIMIT on all queries** — all SELECT queries have `LIMIT ?` clauses, preventing unbounded result sets. PASS.
+1. **SQL is fully parameterized** — all `db.Exec()` and `db.Query()` calls use `?` placeholders, zero string interpolation in SQL. PASS.
+2. **TheForge database opened read-only** — `sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro", ...))` at `db.go:24` prevents accidental writes. PASS.
+3. **DB CHECK constraints** — `recon_intel` has CHECK constraints on `source` (enum), `threat_level` (enum), and `confidence` (range 0.0-1.0). PASS.
+4. **Proper resource cleanup** — `defer rows.Close()`, `defer resp.Body.Close()`, `defer database.Close()` throughout. PASS.
+5. **HTTP client timeouts** — all HTTP clients have 30s timeouts (`reddit.go:64-66`, `github.go:53`). PASS.
+6. **Graceful shutdown** — SIGINT/SIGTERM handling with `stopChan` propagation to all workers. PASS.
+7. **Rate limiting** — Reddit collector sleeps 1s between subreddits; GitHub collector implements 60 req/hr rate limiting. PASS.
+8. **Systemd security hardening** — `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths` scoping. PASS.
+9. **WAL mode enabled** — `PRAGMA journal_mode=WAL` for concurrent read performance. PASS.
+10. **Proper error propagation** — errors wrapped with `fmt.Errorf("context: %w", err)` throughout. PASS.
 
 ## Quick Win Checklist
 
-- [ ] Hardcoded secrets: **PASS** (API key from env var, not hardcoded)
-- [ ] SQL injection: **PASS** (all parameterized)
-- [ ] Command injection: **PASS** (no user input reaches exec)
-- [ ] XSS: **FAIL** (FR-10 — unsanitized feed content stored)
-- [ ] Path traversal: **PASS** (no user-controlled file paths)
-- [ ] Auth bypass: **FAIL** (FR-01 — no auth exists at all)
-- [ ] IDOR: **PASS** (no multi-tenant scoping needed — single-instance tool)
-- [ ] Missing rate limiting: **FAIL** (FR-01 — unauthenticated gather/analyze endpoints)
-- [ ] SSRF: **FAIL** (FR-02 — config-controlled URLs with no private-IP blocklist)
-- [ ] ReDoS: **FAIL** (FR-03 — XML regex + FR-08 — path-to-regexp dep)
+- [x] Hardcoded secrets: **PASS** (API key from env var, not hardcoded)
+- [x] SQL injection: **PASS** (all parameterized)
+- [x] Command injection: **PASS** (no shell exec anywhere)
+- [x] XSS: **N/A** (no web UI served by this binary; health check returns JSON)
+- [x] Path traversal: **PASS** (config paths are from YAML config file, not user input)
+- [ ] Auth bypass: **FAIL** (FR-01 — health check on all interfaces, no auth)
+- [x] IDOR: **N/A** (single-tenant local tool)
+- [ ] SSRF-adjacent: **FAIL** (FR-02 — unescaped owner/repo in GitHub API URLs)
+- [ ] DoS: **FAIL** (FR-01 — no HTTP server timeouts; FR-03 — unbounded response bodies)
+- [x] ReDoS: **PASS** (no regex used; XML parsing via encoding/xml stdlib, not regex)
 
 ## Risk Assessment
 
-**Overall Risk: MEDIUM.** The most impactful finding is FR-01 (no authentication). If Sentinel is only bound to localhost or a trusted private network, the risk drops to LOW. However, if exposed to any untrusted network, unauthenticated access to gather triggers, AI analysis (API cost), and competitive intelligence data represents a significant exposure. The SSRF risk (FR-02) is mitigated by config requiring file-level access, but the lack of auth on `/api/recon/gather` means anyone who can reach the server can trigger outbound requests. Run `npm audit fix` to resolve the path-to-regexp ReDoS immediately.
+**Overall Risk: LOW-MEDIUM.** This is a well-structured Go service with strong positive security patterns (parameterized SQL, read-only DB access, systemd hardening, proper timeouts on HTTP clients). The most impactful finding is FR-01 (health check server without timeouts on all interfaces), which could be used for Slowloris DoS. FR-02 and FR-03 are defense-in-depth concerns — they require either database compromise or upstream API compromise to exploit. The RSS collector is marked as "not yet implemented" (placeholder in `main.go:252`), so no RSS-specific findings apply yet. The systemd hardening (`ProtectSystem=strict`, `NoNewPrivileges`) significantly reduces post-exploitation impact. Run `govulncheck` when available to confirm dependency safety.
