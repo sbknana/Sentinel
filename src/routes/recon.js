@@ -282,11 +282,10 @@ router.get('/reviews', (req, res) => {
   }
 });
 
-// GET /api/recon/trends — mention frequency by day
+// GET /api/recon/trends — mention frequency by day from recon_intel
 router.get('/trends', (req, res) => {
   try {
-    ensureTables();
-    seedDemoData();
+    reconCollector.ensureTables();
     const db = getDb();
 
     const { industry, days } = req.query;
@@ -294,20 +293,21 @@ router.get('/trends', (req, res) => {
 
     let sql = `
       SELECT
-        date(published_at) as day,
-        industry,
+        date(ri.gathered_at) as day,
+        ri.industry,
         COUNT(*) as mention_count,
-        SUM(CASE WHEN sentiment = 'positive' THEN 1 ELSE 0 END) as positive,
-        SUM(CASE WHEN sentiment = 'negative' THEN 1 ELSE 0 END) as negative,
-        SUM(CASE WHEN sentiment = 'neutral' THEN 1 ELSE 0 END) as neutral
-      FROM recon_mentions
-      WHERE published_at >= datetime('now', ?)
+        SUM(CASE WHEN ra.threat_level = 'high' OR ra.threat_level = 'critical' THEN 1 ELSE 0 END) as high_threat,
+        SUM(CASE WHEN ra.threat_level = 'medium' THEN 1 ELSE 0 END) as medium_threat,
+        SUM(CASE WHEN ra.threat_level = 'low' OR ra.threat_level IS NULL THEN 1 ELSE 0 END) as low_threat
+      FROM recon_intel ri
+      LEFT JOIN recon_analysis ra ON ri.id = ra.intel_id
+      WHERE ri.gathered_at >= datetime('now', ?)
     `;
     const params = [`-${dayLimit} days`];
 
-    if (industry) { sql += ' AND industry = ?'; params.push(industry); }
+    if (industry) { sql += ' AND ri.industry = ?'; params.push(industry); }
 
-    sql += ' GROUP BY day, industry ORDER BY day ASC';
+    sql += ' GROUP BY day, ri.industry ORDER BY day ASC';
 
     const rows = db.prepare(sql).all(...params);
     res.json(rows);
