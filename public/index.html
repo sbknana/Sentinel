@@ -3,12 +3,1526 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="refresh" content="0; url=/guard.html">
-  <title>Sentinel - Redirecting...</title>
+  <title>Sentinel - Infrastructure Monitor</title>
   <!-- Copyright 2026, Forgeborn -->
+  <script src="/sentinel-nav.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace;
+      background: #0d1117;
+      color: #c9d1d9;
+      padding: 1.25rem;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.25rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid #21262d;
+    }
+    .header h1 { color: #58a6ff; font-size: 1.35rem; }
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      font-size: 0.85rem;
+    }
+    .overall-status {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .overall-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .overall-dot.ok { background: #3fb950; }
+    .overall-dot.warn { background: #d29922; }
+    .overall-dot.error { background: #f85149; }
+    .status-ok { color: #3fb950; }
+    .status-warn { color: #d29922; }
+    .status-error { color: #f85149; }
+    .sse-status { font-size: 0.8rem; color: #8b949e; }
+
+    /* Section layout */
+    .section {
+      background: #161b22;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .section h2 {
+      color: #58a6ff;
+      font-size: 0.95rem;
+      margin-bottom: 0.75rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    /* Host cards grid */
+    .host-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 0.75rem;
+    }
+    .host-card {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 0.75rem 1rem;
+    }
+    .host-card.host-offline {
+      border-color: #f8514955;
+      opacity: 0.7;
+    }
+    .host-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.6rem;
+    }
+    .host-name {
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: #c9d1d9;
+    }
+    .host-type {
+      font-size: 0.7rem;
+      color: #484f58;
+      text-transform: uppercase;
+    }
+    .host-uptime {
+      font-size: 0.7rem;
+      color: #8b949e;
+      margin-bottom: 0.5rem;
+    }
+    .metric-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.35rem;
+      font-size: 0.8rem;
+    }
+    .metric-label { color: #8b949e; min-width: 40px; }
+    .metric-bar-container {
+      flex: 1;
+      height: 6px;
+      background: #21262d;
+      border-radius: 3px;
+      margin: 0 0.5rem;
+      overflow: hidden;
+    }
+    .metric-bar {
+      height: 100%;
+      border-radius: 3px;
+      transition: width 0.5s ease;
+    }
+    .metric-bar.bar-ok { background: #3fb950; }
+    .metric-bar.bar-warn { background: #d29922; }
+    .metric-bar.bar-crit { background: #f85149; }
+    .metric-value {
+      min-width: 38px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .load-row {
+      display: flex;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      color: #8b949e;
+      margin-top: 0.35rem;
+      padding-top: 0.35rem;
+      border-top: 1px solid #21262d;
+    }
+    .load-row span { white-space: nowrap; }
+
+    /* Alerts panel (right side in top row) */
+    .top-row {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    @media (max-width: 900px) {
+      .top-row { grid-template-columns: 1fr; }
+    }
+    .alert-list { list-style: none; }
+    .alert-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      padding: 0.4rem 0;
+      border-bottom: 1px solid #21262d;
+      font-size: 0.8rem;
+    }
+    .alert-item:last-child { border-bottom: none; }
+    .alert-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      margin-top: 0.25rem;
+    }
+    .alert-dot.critical { background: #f85149; }
+    .alert-dot.warning { background: #d29922; }
+    .alert-dot.info { background: #58a6ff; }
+    .alert-text { flex: 1; }
+    .alert-time { color: #484f58; font-size: 0.7rem; white-space: nowrap; }
+    .alert-ack-btn {
+      background: none;
+      border: 1px solid #30363d;
+      color: #8b949e;
+      font-size: 0.65rem;
+      padding: 0.1rem 0.35rem;
+      border-radius: 3px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .alert-ack-btn:hover { background: #21262d; color: #c9d1d9; }
+    .alert-count-badge {
+      background: #f8514933;
+      color: #f85149;
+      border: 1px solid #f8514955;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      padding: 0.1rem 0.45rem;
+      font-weight: 600;
+    }
+    .alert-count-badge.none {
+      background: #3fb95033;
+      color: #3fb950;
+      border-color: #3fb95055;
+    }
+
+    /* Container cards */
+    .container-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 0.6rem;
+    }
+    .container-card {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 0.6rem 0.8rem;
+    }
+    .container-card.container-running { border-left: 3px solid #3fb950; }
+    .container-card.container-exited { border-left: 3px solid #f85149; }
+    .container-card.container-paused { border-left: 3px solid #d29922; }
+    .container-card.container-other { border-left: 3px solid #484f58; }
+    .container-name {
+      font-weight: 600;
+      font-size: 0.85rem;
+      margin-bottom: 0.15rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .container-host {
+      font-size: 0.7rem;
+      color: #484f58;
+      margin-bottom: 0.3rem;
+    }
+    .container-status {
+      display: flex;
+      align-items: center;
+      gap: 0.3rem;
+      font-size: 0.75rem;
+      margin-bottom: 0.2rem;
+    }
+    .container-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .container-status-dot.running { background: #3fb950; }
+    .container-status-dot.exited { background: #f85149; }
+    .container-status-dot.paused { background: #d29922; }
+    .container-status-dot.other { background: #484f58; }
+    .container-resources {
+      font-size: 0.7rem;
+      color: #8b949e;
+    }
+
+    /* Summary bar */
+    .summary-bar {
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+    .summary-stat { text-align: center; }
+    .summary-stat .value {
+      font-size: 1.5rem;
+      font-weight: bold;
+    }
+    .summary-stat .label {
+      font-size: 0.75rem;
+      color: #8b949e;
+      text-transform: uppercase;
+    }
+
+    /* Task list */
+    .task-list { list-style: none; }
+    .task-item {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.5rem 0;
+      border-bottom: 1px solid #21262d;
+      font-size: 0.875rem;
+    }
+    .task-item:last-child { border-bottom: none; }
+    .task-id {
+      color: #8b949e;
+      font-size: 0.8rem;
+      min-width: 3rem;
+    }
+    .task-title {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .task-project {
+      color: #8b949e;
+      font-size: 0.8rem;
+      max-width: 120px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Status badges */
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-in_progress { background: #1f6feb33; color: #58a6ff; border: 1px solid #1f6feb; }
+    .badge-todo { background: #8b949e22; color: #8b949e; border: 1px solid #8b949e55; }
+    .badge-blocked { background: #f8514933; color: #f85149; border: 1px solid #f85149; }
+    .badge-done { background: #3fb95033; color: #3fb950; border: 1px solid #3fb950; }
+
+    /* Priority badges */
+    .priority-critical { color: #f85149; font-weight: bold; }
+    .priority-high { color: #d29922; }
+    .priority-medium { color: #8b949e; }
+    .priority-low { color: #484f58; }
+
+    /* Project cards */
+    .project-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 0.75rem;
+    }
+    .project-card {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 0.75rem 1rem;
+    }
+    .project-card .project-name {
+      font-weight: 600;
+      color: #c9d1d9;
+      margin-bottom: 0.25rem;
+    }
+    .project-card .project-status {
+      font-size: 0.75rem;
+      color: #8b949e;
+      margin-bottom: 0.5rem;
+    }
+    .project-card .task-counts {
+      display: flex;
+      gap: 0.75rem;
+      font-size: 0.8rem;
+    }
+    .task-counts .count-item {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .dot-progress { background: #1f6feb; }
+    .dot-todo { background: #8b949e; }
+    .dot-blocked { background: #f85149; }
+    .dot-done { background: #3fb950; }
+
+    /* Forgeborn indicator */
+    .forgeborn-icon {
+      font-size: 14px;
+      text-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+      cursor: help;
+      vertical-align: middle;
+    }
+    .forgeborn-badge {
+      display: inline-block;
+      font-size: 0.7rem;
+      color: #f59e0b;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      background: rgba(245, 158, 11, 0.1);
+      border-radius: 999px;
+      padding: 0.1rem 0.45rem;
+      margin-left: 0.4rem;
+      text-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+      vertical-align: middle;
+    }
+
+    /* Activity feed */
+    .activity-feed { list-style: none; }
+    .activity-item {
+      padding: 0.5rem 0;
+      border-bottom: 1px solid #21262d;
+      font-size: 0.875rem;
+    }
+    .activity-item:last-child { border-bottom: none; }
+    .activity-time {
+      color: #484f58;
+      font-size: 0.75rem;
+    }
+    .activity-project {
+      color: #58a6ff;
+      font-size: 0.8rem;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 0;
+      margin-bottom: 1rem;
+      border-bottom: 1px solid #21262d;
+    }
+    .tab {
+      padding: 0.5rem 1rem;
+      cursor: pointer;
+      color: #8b949e;
+      border-bottom: 2px solid transparent;
+      font-size: 0.875rem;
+      transition: color 0.15s;
+    }
+    .tab:hover { color: #c9d1d9; }
+    .tab.active {
+      color: #58a6ff;
+      border-bottom-color: #58a6ff;
+    }
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+
+    /* Stale warning */
+    .stale-warning {
+      background: #d2992215;
+      border: 1px solid #d2992255;
+      border-radius: 6px;
+      padding: 0.5rem 0.75rem;
+      margin-bottom: 0.75rem;
+      font-size: 0.85rem;
+      color: #d29922;
+    }
+
+    /* Loading / error states */
+    .loading { color: #8b949e; font-style: italic; }
+    .error-msg { color: #f85149; }
+    .empty-msg { color: #484f58; font-size: 0.85rem; font-style: italic; }
+
+    /* Two-column layout for forge section */
+    .forge-columns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+    @media (max-width: 900px) {
+      .forge-columns { grid-template-columns: 1fr; }
+    }
+
+    /* Backup cards */
+    .backup-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 0.75rem;
+    }
+    .backup-card {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 0.75rem 1rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .backup-card.backup-ok { border-left: 3px solid #3fb950; }
+    .backup-card.backup-stale { border-left: 3px solid #d29922; }
+    .backup-card.backup-error { border-left: 3px solid #f85149; }
+    .backup-card.backup-unknown { border-left: 3px solid #484f58; }
+    .backup-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .backup-dot.dot-ok { background: #3fb950; }
+    .backup-dot.dot-stale { background: #d29922; }
+    .backup-dot.dot-error { background: #f85149; }
+    .backup-dot.dot-unknown { background: #484f58; }
+    .backup-info { flex: 1; }
+    .backup-name { font-weight: 600; font-size: 0.9rem; }
+    .backup-detail {
+      font-size: 0.8rem;
+      color: #8b949e;
+      margin-top: 0.15rem;
+    }
+    .backup-status-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .backup-status-label.status-ok { color: #3fb950; }
+    .backup-status-label.status-stale { color: #d29922; }
+    .backup-status-label.status-error { color: #f85149; }
+    .backup-status-label.status-unknown { color: #484f58; }
+    .backup-check-btn {
+      background: #21262d;
+      border: 1px solid #30363d;
+      color: #c9d1d9;
+      padding: 0.3rem 0.6rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.75rem;
+    }
+    .backup-check-btn:hover { background: #30363d; }
+    .backup-check-btn:disabled { opacity: 0.5; cursor: wait; }
+
+    /* Project sort controls */
+    .sort-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+    }
+    .sort-controls label {
+      font-size: 0.8rem;
+      color: #8b949e;
+      white-space: nowrap;
+    }
+    .sort-select {
+      background: #0d1117;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      border-radius: 4px;
+      padding: 0.3rem 0.6rem;
+      font-size: 0.8rem;
+      font-family: inherit;
+      cursor: pointer;
+      outline: none;
+    }
+    .sort-select:hover { border-color: #58a6ff; }
+    .sort-select:focus { border-color: #58a6ff; box-shadow: 0 0 0 1px #58a6ff33; }
+    .sort-dir-btn {
+      background: #0d1117;
+      border: 1px solid #30363d;
+      color: #8b949e;
+      border-radius: 4px;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.85rem;
+      cursor: pointer;
+      line-height: 1;
+      min-width: 28px;
+      text-align: center;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    .sort-dir-btn:hover { border-color: #58a6ff; color: #58a6ff; }
+
+    /* Clickable project cards */
+    .project-card { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+    .project-card:hover { border-color: #58a6ff; background: #161b22; }
+
+    /* Project Detail Modal */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      z-index: 1000;
+      overflow-y: auto;
+      padding: 2rem;
+    }
+    .modal-overlay.active { display: flex; justify-content: center; align-items: flex-start; }
+    .modal-content {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      width: 100%;
+      max-width: 960px;
+      padding: 1.5rem;
+      position: relative;
+    }
+    .modal-close {
+      position: absolute;
+      top: 1rem;
+      right: 1rem;
+      background: none;
+      border: 1px solid #30363d;
+      color: #8b949e;
+      font-size: 1.1rem;
+      cursor: pointer;
+      border-radius: 4px;
+      padding: 0.2rem 0.6rem;
+    }
+    .modal-close:hover { background: #21262d; color: #c9d1d9; }
+    .modal-header { margin-bottom: 1.25rem; }
+    .modal-header h2 { color: #58a6ff; font-size: 1.25rem; margin-bottom: 0.25rem; }
+    .modal-header .modal-subtitle { color: #8b949e; font-size: 0.85rem; }
+    .modal-header .modal-summary { color: #c9d1d9; font-size: 0.85rem; margin-top: 0.5rem; line-height: 1.5; }
+    .modal-stats {
+      display: flex;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+      flex-wrap: wrap;
+    }
+    .modal-stat {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 0.5rem 1rem;
+      text-align: center;
+      min-width: 80px;
+    }
+    .modal-stat .stat-val { font-size: 1.25rem; font-weight: bold; }
+    .modal-stat .stat-label { font-size: 0.7rem; color: #8b949e; text-transform: uppercase; }
+    .modal-tabs {
+      display: flex;
+      gap: 0;
+      border-bottom: 1px solid #21262d;
+      margin-bottom: 1rem;
+    }
+    .modal-tab {
+      padding: 0.5rem 1rem;
+      cursor: pointer;
+      color: #8b949e;
+      border-bottom: 2px solid transparent;
+      font-size: 0.85rem;
+    }
+    .modal-tab:hover { color: #c9d1d9; }
+    .modal-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
+    .modal-tab-content { display: none; }
+    .modal-tab-content.active { display: block; }
+    .detail-task { padding: 0.5rem 0; border-bottom: 1px solid #21262d; font-size: 0.85rem; }
+    .detail-task:last-child { border-bottom: none; }
+    .detail-task-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.2rem; }
+    .detail-task-desc { color: #8b949e; font-size: 0.8rem; margin-top: 0.2rem; max-height: 3rem; overflow: hidden; }
+    .decision-card {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 6px;
+      padding: 0.75rem;
+      margin-bottom: 0.5rem;
+    }
+    .decision-topic { color: #58a6ff; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; }
+    .decision-text { font-size: 0.8rem; color: #c9d1d9; line-height: 1.4; }
+    .decision-rationale { font-size: 0.75rem; color: #8b949e; margin-top: 0.3rem; font-style: italic; }
+    .decision-time { font-size: 0.7rem; color: #484f58; margin-top: 0.3rem; }
+    .session-card {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-left: 3px solid #3fb950;
+      border-radius: 6px;
+      padding: 0.75rem;
+      margin-bottom: 0.5rem;
+    }
+    .session-summary { font-size: 0.85rem; line-height: 1.4; }
+    .session-next { font-size: 0.8rem; color: #d29922; margin-top: 0.4rem; }
+    .session-time { font-size: 0.7rem; color: #484f58; margin-top: 0.3rem; }
+
+    /* Responsive adjustments */
+    @media (max-width: 600px) {
+      body { padding: 0.75rem; }
+      .host-grid { grid-template-columns: 1fr; }
+      .container-grid { grid-template-columns: 1fr; }
+      .top-row { grid-template-columns: 1fr; }
+      .backup-grid { grid-template-columns: 1fr; }
+      .modal-overlay { padding: 0.5rem; }
+    }
+  </style>
 </head>
 <body>
-  <p>Redirecting to Guard...</p>
-  <script>window.location.href = '/guard.html';</script>
+  <!-- Header -->
+  <div class="header">
+    <h1>Sentinel</h1>
+    <div class="header-right">
+      <div class="overall-status" id="overall-status">
+        <span class="overall-dot ok" id="overall-dot"></span>
+        <span id="overall-text">Connecting...</span>
+      </div>
+      <span class="sse-status" id="sse-status">SSE: connecting</span>
+    </div>
+  </div>
+
+  <!-- Top row: Host cards + Active Alerts -->
+  <div class="top-row">
+    <!-- VM Host Cards -->
+    <div class="section" id="hosts-section">
+      <h2>Hosts</h2>
+      <div class="host-grid" id="host-grid">
+        <span class="loading">Loading hosts...</span>
+      </div>
+    </div>
+
+    <!-- Active Alerts -->
+    <div class="section" id="alerts-section">
+      <h2>
+        Active Alerts
+        <span class="alert-count-badge none" id="alert-count">0</span>
+      </h2>
+      <ul class="alert-list" id="alert-list">
+        <li class="empty-msg">No active alerts</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Docker Containers -->
+  <div class="section" id="containers-section">
+    <h2>Docker Containers</h2>
+    <div class="container-grid" id="container-grid">
+      <span class="loading">Loading containers...</span>
+    </div>
+  </div>
+
+  <!-- ForgeTeam Activity -->
+  <div class="section" id="forge-section">
+    <h2>ForgeTeam Activity</h2>
+
+    <div id="forge-summary" class="summary-bar"></div>
+    <div id="forge-stale"></div>
+
+    <div class="tabs">
+      <div class="tab active" data-tab="active-tasks">Active Tasks</div>
+      <div class="tab" data-tab="projects">Projects</div>
+      <div class="tab" data-tab="recent-activity">Recent Activity</div>
+      <div class="tab" data-tab="open-questions">Open Questions</div>
+    </div>
+
+    <!-- Active Tasks tab -->
+    <div class="tab-content active" id="tab-active-tasks">
+      <ul class="task-list" id="forge-tasks">
+        <li class="loading">Loading tasks...</li>
+      </ul>
+    </div>
+
+    <!-- Projects tab -->
+    <div class="tab-content" id="tab-projects">
+      <div class="sort-controls" id="project-sort-controls">
+        <label for="project-sort">Sort by:</label>
+        <select class="sort-select" id="project-sort" onchange="sortAndRenderProjects()">
+          <option value="status">Status</option>
+          <option value="name">Name</option>
+          <option value="activity">Activity</option>
+          <option value="completion">Completion</option>
+        </select>
+        <button class="sort-dir-btn" id="sort-dir-btn" onclick="toggleSortDirection()" title="Toggle sort direction">&#9660;</button>
+      </div>
+      <div class="project-grid" id="forge-projects">
+        <span class="loading">Loading projects...</span>
+      </div>
+    </div>
+
+    <!-- Recent Activity tab -->
+    <div class="tab-content" id="tab-recent-activity">
+      <div class="forge-columns">
+        <div>
+          <h3 style="font-size:0.875rem; color:#8b949e; margin-bottom:0.5rem;">Recent Completions</h3>
+          <ul class="activity-feed" id="forge-completions">
+            <li class="loading">Loading...</li>
+          </ul>
+        </div>
+        <div>
+          <h3 style="font-size:0.875rem; color:#8b949e; margin-bottom:0.5rem;">Recent Decisions</h3>
+          <ul class="activity-feed" id="forge-decisions">
+            <li class="loading">Loading...</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Open Questions tab -->
+    <div class="tab-content" id="tab-open-questions">
+      <ul class="activity-feed" id="forge-questions">
+        <li class="loading">Loading...</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Project Detail Modal -->
+  <div class="modal-overlay" id="project-modal">
+    <div class="modal-content">
+      <button class="modal-close" onclick="closeProjectModal()">&times;</button>
+      <div id="project-modal-body"><span class="loading">Loading...</span></div>
+    </div>
+  </div>
+
+  <!-- Backup Status -->
+  <div class="section" id="backup-section">
+    <h2>
+      Backups
+      <button class="backup-check-btn" id="backup-check-btn" onclick="checkBackupsNow()">Check Now</button>
+    </h2>
+    <div class="backup-grid" id="backup-grid">
+      <span class="loading">Loading backup status...</span>
+    </div>
+  </div>
+
+  <script>
+    // =============================================
+    // Helpers
+    // =============================================
+    function escapeHtml(str) {
+      if (!str) return '';
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    function timeAgo(dateStr) {
+      if (!dateStr) return '';
+      const now = new Date();
+      const then = new Date(dateStr.replace(' ', 'T') + 'Z');
+      const diffMs = now - then;
+      const mins = Math.floor(diffMs / 60000);
+      if (mins < 1) return 'just now';
+      if (mins < 60) return mins + 'm ago';
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return hrs + 'h ago';
+      const days = Math.floor(hrs / 24);
+      return days + 'd ago';
+    }
+
+    function formatUptime(seconds) {
+      if (!seconds && seconds !== 0) return '--';
+      const d = Math.floor(seconds / 86400);
+      const h = Math.floor((seconds % 86400) / 3600);
+      if (d > 0) return d + 'd ' + h + 'h';
+      const m = Math.floor((seconds % 3600) / 60);
+      if (h > 0) return h + 'h ' + m + 'm';
+      return m + 'm';
+    }
+
+    function formatAge(hours) {
+      if (hours == null) return 'unknown';
+      if (hours < 1) return Math.round(hours * 60) + 'm';
+      if (hours < 24) return hours.toFixed(1) + 'h';
+      return Math.floor(hours / 24) + 'd ' + Math.round(hours % 24) + 'h';
+    }
+
+    function barClass(percent) {
+      if (percent >= 90) return 'bar-crit';
+      if (percent >= 70) return 'bar-warn';
+      return 'bar-ok';
+    }
+
+    function formatMem(mb) {
+      if (mb == null) return '--';
+      if (mb >= 1024) return (mb / 1024).toFixed(1) + 'G';
+      return Math.round(mb) + 'M';
+    }
+
+    // =============================================
+    // Host Cards
+    // =============================================
+    function renderHostCard(host) {
+      const m = host.latest_metrics;
+      if (!m) {
+        return `
+          <div class="host-card host-offline">
+            <div class="host-card-header">
+              <span class="host-name">${escapeHtml(host.name)}</span>
+              <span class="host-type">${escapeHtml(host.type)}</span>
+            </div>
+            <div class="host-uptime">No metrics collected yet</div>
+          </div>`;
+      }
+      return `
+        <div class="host-card">
+          <div class="host-card-header">
+            <span class="host-name">${escapeHtml(host.name)}</span>
+            <span class="host-type">${escapeHtml(host.type)}</span>
+          </div>
+          <div class="host-uptime">Up: ${formatUptime(m.uptime_seconds)}</div>
+          ${renderMetricRow('CPU', m.cpu_percent)}
+          ${renderMetricRow('RAM', m.memory_percent, formatMem(m.memory_used_mb) + '/' + formatMem(m.memory_total_mb))}
+          ${renderMetricRow('Disk', m.disk_percent, (m.disk_used_gb != null ? m.disk_used_gb.toFixed(0) + '/' + (m.disk_total_gb || 0).toFixed(0) + 'G' : null))}
+          <div class="load-row">
+            <span>Load: ${m.load_1m != null ? m.load_1m.toFixed(2) : '--'}</span>
+            <span>${m.load_5m != null ? m.load_5m.toFixed(2) : '--'}</span>
+            <span>${m.load_15m != null ? m.load_15m.toFixed(2) : '--'}</span>
+          </div>
+        </div>`;
+    }
+
+    function renderMetricRow(label, percent, detail) {
+      const pct = percent != null ? percent : 0;
+      const cls = barClass(pct);
+      const displayVal = percent != null ? percent.toFixed(1) + '%' : '--';
+      const tooltip = detail ? ` title="${escapeHtml(detail)}"` : '';
+      return `
+        <div class="metric-row"${tooltip}>
+          <span class="metric-label">${label}</span>
+          <div class="metric-bar-container">
+            <div class="metric-bar ${cls}" style="width:${pct}%"></div>
+          </div>
+          <span class="metric-value">${displayVal}</span>
+        </div>`;
+    }
+
+    async function loadHosts() {
+      try {
+        const res = await fetch('/api/hosts');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const hosts = await res.json();
+        const grid = document.getElementById('host-grid');
+        if (!hosts || hosts.length === 0) {
+          grid.innerHTML = '<span class="empty-msg">No hosts configured</span>';
+          return;
+        }
+        grid.innerHTML = hosts.map(renderHostCard).join('');
+        updateOverallStatus(hosts);
+      } catch (err) {
+        document.getElementById('host-grid').innerHTML =
+          '<span class="error-msg">Failed to load hosts: ' + escapeHtml(err.message) + '</span>';
+      }
+    }
+
+    function updateOverallStatus(hosts) {
+      const dot = document.getElementById('overall-dot');
+      const text = document.getElementById('overall-text');
+      const hasMetrics = hosts.some(h => h.latest_metrics);
+      if (!hasMetrics) {
+        dot.className = 'overall-dot warn';
+        text.textContent = 'Waiting for metrics...';
+        return;
+      }
+      const anyCritical = hosts.some(h => {
+        const m = h.latest_metrics;
+        return m && (m.cpu_percent >= 95 || m.memory_percent >= 90 || m.disk_percent >= 90);
+      });
+      const anyWarn = hosts.some(h => {
+        const m = h.latest_metrics;
+        return m && (m.cpu_percent >= 80 || m.memory_percent >= 75 || m.disk_percent >= 75);
+      });
+      if (anyCritical) {
+        dot.className = 'overall-dot error';
+        text.textContent = 'Critical issues detected';
+        text.className = 'status-error';
+      } else if (anyWarn) {
+        dot.className = 'overall-dot warn';
+        text.textContent = 'Warnings present';
+        text.className = 'status-warn';
+      } else {
+        dot.className = 'overall-dot ok';
+        text.textContent = 'All Systems Operational';
+        text.className = 'status-ok';
+      }
+    }
+
+    // =============================================
+    // Containers
+    // =============================================
+    function containerStatusClass(status) {
+      if (status === 'running') return 'running';
+      if (status === 'exited' || status === 'dead') return 'exited';
+      if (status === 'paused') return 'paused';
+      return 'other';
+    }
+
+    function renderContainerCard(c) {
+      const cls = containerStatusClass(c.status);
+      return `
+        <div class="container-card container-${cls}">
+          <div class="container-name" title="${escapeHtml(c.image || '')}">${escapeHtml(c.name)}</div>
+          <div class="container-host">${escapeHtml(c.host_name)}</div>
+          <div class="container-status">
+            <span class="container-status-dot ${cls}"></span>
+            ${escapeHtml(c.status)}${c.uptime ? ' (' + escapeHtml(c.uptime) + ')' : ''}
+          </div>
+          <div class="container-resources">
+            ${c.cpu_percent != null ? 'CPU: ' + c.cpu_percent.toFixed(1) + '%' : ''}
+            ${c.memory_mb != null ? ' Mem: ' + formatMem(c.memory_mb) : ''}
+          </div>
+        </div>`;
+    }
+
+    async function loadContainers() {
+      try {
+        const res = await fetch('/api/containers');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const containers = await res.json();
+        const grid = document.getElementById('container-grid');
+        if (!containers || containers.length === 0) {
+          grid.innerHTML = '<span class="empty-msg">No containers found</span>';
+          return;
+        }
+        grid.innerHTML = containers.map(renderContainerCard).join('');
+      } catch (err) {
+        document.getElementById('container-grid').innerHTML =
+          '<span class="error-msg">Failed to load containers: ' + escapeHtml(err.message) + '</span>';
+      }
+    }
+
+    // =============================================
+    // Active Alerts
+    // =============================================
+    async function loadAlerts() {
+      try {
+        const res = await fetch('/api/alerts/history?limit=20');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const history = await res.json();
+
+        const active = history.filter(a => !a.resolved_at);
+        const countEl = document.getElementById('alert-count');
+        countEl.textContent = active.length;
+        countEl.className = active.length > 0 ? 'alert-count-badge' : 'alert-count-badge none';
+
+        const listEl = document.getElementById('alert-list');
+        if (active.length === 0) {
+          listEl.innerHTML = '<li class="empty-msg">No active alerts</li>';
+          return;
+        }
+        listEl.innerHTML = active.map(a => `
+          <li class="alert-item">
+            <span class="alert-dot ${escapeHtml(a.severity)}"></span>
+            <span class="alert-text">
+              ${escapeHtml(a.message || (a.metric + ' ' + a.operator + ' ' + a.threshold))}
+              <br><span style="color:#484f58;font-size:0.7rem">${escapeHtml(a.host_name)}</span>
+            </span>
+            <span class="alert-time">${timeAgo(a.fired_at)}</span>
+            <button class="alert-ack-btn" onclick="ackAlert(${a.id})">Ack</button>
+          </li>
+        `).join('');
+      } catch (err) {
+        document.getElementById('alert-list').innerHTML =
+          '<li class="error-msg">Failed to load alerts: ' + escapeHtml(err.message) + '</li>';
+      }
+    }
+
+    async function ackAlert(id) {
+      try {
+        const res = await fetch('/api/alerts/history/' + id + '/acknowledge', { method: 'POST' });
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        await loadAlerts();
+      } catch (err) {
+        // Silently retry on next refresh
+      }
+    }
+
+    // =============================================
+    // Backup Status
+    // =============================================
+    function renderBackupCard(b) {
+      const statusClass = b.status === 'ok' ? 'ok' : b.status === 'stale' ? 'stale' : b.status === 'error' ? 'error' : 'unknown';
+      const statusLabel = b.status ? b.status.toUpperCase() : 'UNKNOWN';
+      let detail = '';
+      if (b.status === 'ok' && b.age_hours != null) {
+        detail = 'Last backup: ' + formatAge(b.age_hours) + ' ago';
+      } else if (b.status === 'stale' && b.age_hours != null) {
+        detail = 'Last backup: ' + formatAge(b.age_hours) + ' ago (threshold: ' + (b.stale_hours || 24) + 'h)';
+      } else if (b.status === 'error') {
+        detail = b.details || 'Failed to check repository';
+      } else if (b.last_check) {
+        detail = 'Last checked: ' + timeAgo(b.last_check);
+      } else {
+        detail = 'Never checked';
+      }
+      return `
+        <div class="backup-card backup-${statusClass}">
+          <div class="backup-dot dot-${statusClass}"></div>
+          <div class="backup-info">
+            <div class="backup-name">${escapeHtml(b.name)}</div>
+            <div class="backup-detail">${escapeHtml(detail)}</div>
+          </div>
+          <div class="backup-status-label status-${statusClass}">${statusLabel}</div>
+        </div>`;
+    }
+
+    async function loadBackups() {
+      try {
+        const res = await fetch('/api/backups');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const backups = await res.json();
+        const grid = document.getElementById('backup-grid');
+        if (!backups || backups.length === 0) {
+          grid.innerHTML = '<span class="empty-msg">No backups configured</span>';
+          return;
+        }
+        grid.innerHTML = backups.map(renderBackupCard).join('');
+      } catch (err) {
+        document.getElementById('backup-grid').innerHTML =
+          '<span class="error-msg">Failed to load backups: ' + escapeHtml(err.message) + '</span>';
+      }
+    }
+
+    async function checkBackupsNow() {
+      const btn = document.getElementById('backup-check-btn');
+      btn.disabled = true;
+      btn.textContent = 'Checking...';
+      try {
+        const res = await fetch('/api/backups/check', { method: 'POST' });
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        await loadBackups();
+      } catch (err) {
+        document.getElementById('backup-grid').innerHTML =
+          '<span class="error-msg">Check failed: ' + escapeHtml(err.message) + '</span>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Check Now';
+      }
+    }
+
+    // =============================================
+    // ForgeTeam: Tasks
+    // =============================================
+    async function loadForgeTasks() {
+      try {
+        const res = await fetch('/api/forge/tasks');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const data = await res.json();
+
+        // Summary bar
+        const summary = data.summary || {};
+        document.getElementById('forge-summary').innerHTML = [
+          { label: 'In Progress', value: summary.in_progress || 0, cls: 'status-ok' },
+          { label: 'Todo', value: summary.todo || 0, cls: '' },
+          { label: 'Blocked', value: summary.blocked || 0, cls: 'status-error' },
+          { label: 'Done', value: summary.done || 0, cls: 'status-ok' },
+        ].map(s => `
+          <div class="summary-stat">
+            <div class="value ${s.cls}">${s.value}</div>
+            <div class="label">${s.label}</div>
+          </div>
+        `).join('');
+
+        // Task list
+        const list = document.getElementById('forge-tasks');
+        if (!data.tasks || data.tasks.length === 0) {
+          list.innerHTML = '<li class="task-item" style="color:#8b949e">No active tasks</li>';
+          return;
+        }
+        list.innerHTML = data.tasks.map(t => `
+          <li class="task-item">
+            <span class="task-id">#${t.id}</span>
+            <span class="badge badge-${t.status}">${t.status.replace('_', ' ')}</span>
+            <span class="task-title" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</span>
+            <span class="task-project" title="${escapeHtml(t.project_name)}">${escapeHtml(t.project_codename || t.project_name)}</span>
+            <span class="priority-${t.priority}">${t.priority || ''}</span>
+          </li>
+        `).join('');
+      } catch (err) {
+        document.getElementById('forge-tasks').innerHTML =
+          '<li class="error-msg">Failed to load tasks: ' + escapeHtml(err.message) + '</li>';
+        document.getElementById('forge-summary').innerHTML = '';
+      }
+    }
+
+    // =============================================
+    // ForgeTeam: Activity
+    // =============================================
+    async function loadForgeActivity() {
+      try {
+        const res = await fetch('/api/forge/activity?limit=15');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const data = await res.json();
+
+        // Stale items warning
+        const staleEl = document.getElementById('forge-stale');
+        if (data.stale_items && data.stale_items.length > 0) {
+          staleEl.innerHTML = `
+            <div class="stale-warning">
+              ${data.stale_items.length} stale task(s) in_progress for 24h+:
+              ${data.stale_items.map(s =>
+                '#' + s.id + ' ' + escapeHtml(s.title) + ' (' + escapeHtml(s.project_codename || s.project_name) + ')'
+              ).join(', ')}
+            </div>`;
+        } else {
+          staleEl.innerHTML = '';
+        }
+
+        // Recent completions
+        const compEl = document.getElementById('forge-completions');
+        if (!data.recent_completions || data.recent_completions.length === 0) {
+          compEl.innerHTML = '<li style="color:#8b949e">No recent completions</li>';
+        } else {
+          compEl.innerHTML = data.recent_completions.map(c => `
+            <li class="activity-item">
+              <span class="activity-project">${escapeHtml(c.project_codename || c.project_name)}</span>
+              #${c.id} ${escapeHtml(c.title)}
+              <span class="activity-time">${timeAgo(c.completed_at)}</span>
+            </li>
+          `).join('');
+        }
+
+        // Recent decisions
+        const decEl = document.getElementById('forge-decisions');
+        if (!data.recent_decisions || data.recent_decisions.length === 0) {
+          decEl.innerHTML = '<li style="color:#8b949e">No recent decisions</li>';
+        } else {
+          decEl.innerHTML = data.recent_decisions.map(d => `
+            <li class="activity-item">
+              <span class="activity-project">${escapeHtml(d.project_codename || d.project_name)}</span>
+              ${escapeHtml(d.topic)}: ${escapeHtml(d.decision)}
+              <span class="activity-time">${timeAgo(d.decided_at)}</span>
+            </li>
+          `).join('');
+        }
+
+        // Open questions
+        const qEl = document.getElementById('forge-questions');
+        if (!data.open_questions || data.open_questions.length === 0) {
+          qEl.innerHTML = '<li style="color:#8b949e">No open questions</li>';
+        } else {
+          qEl.innerHTML = data.open_questions.map(q => `
+            <li class="activity-item">
+              <span class="activity-project">${escapeHtml(q.project_codename || q.project_name)}</span>
+              <span class="priority-${q.priority || 'medium'}">[${q.priority || 'medium'}]</span>
+              ${escapeHtml(q.question)}
+              <span class="activity-time">${timeAgo(q.asked_at)}</span>
+            </li>
+          `).join('');
+        }
+
+        // Projects tab is handled by loadAllProjects() — no need to render from activity data
+      } catch (err) {
+        document.getElementById('forge-completions').innerHTML =
+          '<li class="error-msg">Failed to load: ' + escapeHtml(err.message) + '</li>';
+      }
+    }
+
+    // =============================================
+    // Project Detail Modal
+    // =============================================
+    function closeProjectModal() {
+      document.getElementById('project-modal').classList.remove('active');
+    }
+
+    // Close modal on overlay click (not content click)
+    document.getElementById('project-modal').addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeProjectModal();
+    });
+
+    // Close modal on Escape key
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeProjectModal();
+    });
+
+    async function openProjectDetail(id) {
+      const modal = document.getElementById('project-modal');
+      const body = document.getElementById('project-modal-body');
+      body.innerHTML = '<span class="loading">Loading project...</span>';
+      modal.classList.add('active');
+
+      try {
+        const res = await fetch('/api/forge/projects/' + id + '/detail');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const data = await res.json();
+        renderProjectDetail(data);
+      } catch (err) {
+        body.innerHTML = '<span class="error-msg">Failed to load project: ' + escapeHtml(err.message) + '</span>';
+      }
+    }
+
+    function renderProjectDetail(data) {
+      const p = data.project;
+      const c = data.counts || {};
+      const total = (c.todo || 0) + (c.in_progress || 0) + (c.blocked || 0) + (c.done || 0);
+      const pctDone = total > 0 ? Math.round((c.done || 0) / total * 100) : 0;
+
+      let html = `
+        <div class="modal-header">
+          <h2>${escapeHtml(p.codename || p.name)}${p.show_on_website ? ' <span class="forgeborn-icon" title="Listed on forgeborn.dev">\u2692\uFE0F</span>' : ''}</h2>
+          <div class="modal-subtitle">${escapeHtml(p.name)}${p.category ? ' &middot; ' + escapeHtml(p.category) : ''} &middot; <span class="badge badge-${p.status === 'active' ? 'in_progress' : 'todo'}">${escapeHtml(p.status || 'unknown')}</span>${p.show_on_website ? ' <span class="forgeborn-badge">\u2692\uFE0F forgeborn.dev</span>' : ''}</div>
+          ${p.summary ? '<div class="modal-summary">' + escapeHtml(p.summary) + '</div>' : ''}
+        </div>
+
+        <div class="modal-stats">
+          <div class="modal-stat"><div class="stat-val" style="color:#1f6feb">${c.in_progress || 0}</div><div class="stat-label">In Progress</div></div>
+          <div class="modal-stat"><div class="stat-val">${c.todo || 0}</div><div class="stat-label">Todo</div></div>
+          <div class="modal-stat"><div class="stat-val" style="color:#f85149">${c.blocked || 0}</div><div class="stat-label">Blocked</div></div>
+          <div class="modal-stat"><div class="stat-val" style="color:#3fb950">${c.done || 0}</div><div class="stat-label">Done</div></div>
+          <div class="modal-stat"><div class="stat-val" style="color:#58a6ff">${pctDone}%</div><div class="stat-label">Complete</div></div>
+        </div>
+
+        <div class="modal-tabs" id="detail-tabs">
+          <div class="modal-tab active" data-dtab="detail-tasks">Tasks (${total})</div>
+          <div class="modal-tab" data-dtab="detail-decisions">Decisions (${(data.decisions || []).length})</div>
+          <div class="modal-tab" data-dtab="detail-sessions">Sessions (${(data.sessions || []).length})</div>
+          <div class="modal-tab" data-dtab="detail-questions">Questions (${(data.questions || []).length})</div>
+        </div>
+
+        <div class="modal-tab-content active" id="detail-tasks">
+          ${renderDetailTasks(data.tasks || [])}
+        </div>
+        <div class="modal-tab-content" id="detail-decisions">
+          ${renderDetailDecisions(data.decisions || [])}
+        </div>
+        <div class="modal-tab-content" id="detail-sessions">
+          ${renderDetailSessions(data.sessions || [])}
+        </div>
+        <div class="modal-tab-content" id="detail-questions">
+          ${renderDetailQuestions(data.questions || [])}
+        </div>
+      `;
+
+      document.getElementById('project-modal-body').innerHTML = html;
+
+      // Wire up modal tab switching
+      document.querySelectorAll('#detail-tabs .modal-tab').forEach(tab => {
+        tab.addEventListener('click', () => {
+          document.querySelectorAll('#detail-tabs .modal-tab').forEach(t => t.classList.remove('active'));
+          document.querySelectorAll('#project-modal-body .modal-tab-content').forEach(c => c.classList.remove('active'));
+          tab.classList.add('active');
+          document.getElementById(tab.dataset.dtab).classList.add('active');
+        });
+      });
+    }
+
+    function renderDetailTasks(tasks) {
+      if (tasks.length === 0) return '<div class="empty-msg">No tasks for this project</div>';
+      return tasks.map(t => `
+        <div class="detail-task">
+          <div class="detail-task-header">
+            <span class="task-id">#${t.id}</span>
+            <span class="badge badge-${t.status}">${(t.status || '').replace('_', ' ')}</span>
+            <span class="priority-${t.priority || 'medium'}">${t.priority || ''}</span>
+            ${t.complexity ? '<span style="color:#484f58;font-size:0.7rem">[' + escapeHtml(t.complexity) + ']</span>' : ''}
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(t.title)}">${escapeHtml(t.title)}</span>
+            <span class="activity-time">${t.completed_at ? 'done ' + timeAgo(t.completed_at) : timeAgo(t.created_at)}</span>
+          </div>
+          ${t.description ? '<div class="detail-task-desc">' + escapeHtml(t.description) + '</div>' : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderDetailDecisions(decisions) {
+      if (decisions.length === 0) return '<div class="empty-msg">No decisions recorded</div>';
+      return decisions.map(d => `
+        <div class="decision-card">
+          <div class="decision-topic">${escapeHtml(d.topic || 'Decision')}</div>
+          <div class="decision-text">${escapeHtml(d.decision)}</div>
+          ${d.rationale ? '<div class="decision-rationale">' + escapeHtml(d.rationale) + '</div>' : ''}
+          ${d.alternatives_considered ? '<div style="font-size:0.75rem;color:#484f58;margin-top:0.2rem">Alternatives: ' + escapeHtml(d.alternatives_considered) + '</div>' : ''}
+          <div class="decision-time">${timeAgo(d.decided_at)}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderDetailSessions(sessions) {
+      if (sessions.length === 0) return '<div class="empty-msg">No session notes</div>';
+      return sessions.map(s => `
+        <div class="session-card">
+          <div class="session-summary">${escapeHtml(s.summary)}</div>
+          ${s.key_points ? '<div style="font-size:0.8rem;color:#8b949e;margin-top:0.3rem">' + escapeHtml(s.key_points) + '</div>' : ''}
+          ${s.next_steps ? '<div class="session-next">Next: ' + escapeHtml(s.next_steps) + '</div>' : ''}
+          <div class="session-time">${s.session_date ? escapeHtml(s.session_date) : timeAgo(s.created_at)}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderDetailQuestions(questions) {
+      if (questions.length === 0) return '<div class="empty-msg">No open questions</div>';
+      return questions.map(q => `
+        <div class="decision-card" style="border-left:3px solid ${q.resolved ? '#3fb950' : '#d29922'}">
+          <div class="decision-topic">
+            <span class="priority-${q.priority || 'medium'}">[${q.priority || 'medium'}]</span>
+            ${q.resolved ? '<span style="color:#3fb950;font-size:0.75rem"> RESOLVED</span>' : '<span style="color:#d29922;font-size:0.75rem"> OPEN</span>'}
+          </div>
+          <div class="decision-text">${escapeHtml(q.question)}</div>
+          ${q.context ? '<div class="decision-rationale">' + escapeHtml(q.context) + '</div>' : ''}
+          <div class="decision-time">${timeAgo(q.asked_at)}</div>
+        </div>
+      `).join('');
+    }
+
+    // =============================================
+    // All Projects (for Projects tab)
+    // =============================================
+    let cachedProjects = [];       // cached API data so we can re-sort without re-fetching
+    let projectSortField = 'status';  // default sort matches API order
+    let projectSortAsc = true;     // true = default direction for each sort type
+
+    // Status priority order: active first, then planning, concept, complete
+    const STATUS_ORDER = { active: 0, planning: 1, concept: 2, complete: 3 };
+
+    function getStatusOrder(status) {
+      const s = (status || '').toLowerCase();
+      return STATUS_ORDER[s] !== undefined ? STATUS_ORDER[s] : 99;
+    }
+
+    function getProjectActivity(p) {
+      return (p.in_progress_count || 0) + (p.todo_count || 0) + (p.blocked_count || 0);
+    }
+
+    function getProjectCompletion(p) {
+      const total = (p.todo_count || 0) + (p.in_progress_count || 0) + (p.blocked_count || 0) + (p.done_count || 0);
+      if (total === 0) return 0;
+      return (p.done_count || 0) / total;
+    }
+
+    function sortProjects(projects, field, ascending) {
+      const sorted = [...projects];
+      sorted.sort((a, b) => {
+        let cmp = 0;
+        switch (field) {
+          case 'name':
+            cmp = (a.codename || a.name || '').localeCompare(b.codename || b.name || '', undefined, { sensitivity: 'base' });
+            break;
+          case 'status':
+            cmp = getStatusOrder(a.status) - getStatusOrder(b.status);
+            if (cmp === 0) cmp = (a.codename || a.name || '').localeCompare(b.codename || b.name || '', undefined, { sensitivity: 'base' });
+            break;
+          case 'activity':
+            cmp = getProjectActivity(b) - getProjectActivity(a); // most active first by default
+            break;
+          case 'completion':
+            cmp = getProjectCompletion(b) - getProjectCompletion(a); // highest % first by default
+            break;
+        }
+        return ascending ? cmp : -cmp;
+      });
+      return sorted;
+    }
+
+    function renderProjectCards(projects) {
+      const projEl = document.getElementById('forge-projects');
+      if (!projects || projects.length === 0) {
+        projEl.innerHTML = '<span class="empty-msg">No projects found</span>';
+        return;
+      }
+      projEl.innerHTML = projects.map(p => {
+        const total = (p.todo_count || 0) + (p.in_progress_count || 0) + (p.blocked_count || 0) + (p.done_count || 0);
+        const pctDone = total > 0 ? Math.round((p.done_count || 0) / total * 100) : 0;
+        return `
+          <div class="project-card" onclick="openProjectDetail(${p.id})">
+            <div class="project-name">${escapeHtml(p.codename || p.name)}${p.show_on_website ? ' <span class="forgeborn-icon" title="Listed on forgeborn.dev">\u2692\uFE0F</span>' : ''}</div>
+            <div class="project-status">${escapeHtml(p.name)}${p.category ? ' &middot; ' + escapeHtml(p.category) : ''} &middot; ${p.status || 'unknown'}${total > 0 ? ' &middot; ' + pctDone + '% done' : ''}</div>
+            <div class="task-counts">
+              ${p.in_progress_count > 0 ? '<span class="count-item"><span class="dot dot-progress"></span>' + p.in_progress_count + ' active</span>' : ''}
+              ${p.todo_count > 0 ? '<span class="count-item"><span class="dot dot-todo"></span>' + p.todo_count + ' todo</span>' : ''}
+              ${p.blocked_count > 0 ? '<span class="count-item"><span class="dot dot-blocked"></span>' + p.blocked_count + ' blocked</span>' : ''}
+              ${p.done_count > 0 ? '<span class="count-item"><span class="dot dot-done"></span>' + p.done_count + ' done</span>' : ''}
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function sortAndRenderProjects() {
+      projectSortField = document.getElementById('project-sort').value;
+      const sorted = sortProjects(cachedProjects, projectSortField, projectSortAsc);
+      renderProjectCards(sorted);
+    }
+
+    function toggleSortDirection() {
+      projectSortAsc = !projectSortAsc;
+      const btn = document.getElementById('sort-dir-btn');
+      btn.innerHTML = projectSortAsc ? '&#9660;' : '&#9650;';  // down arrow = default, up arrow = reversed
+      btn.title = projectSortAsc ? 'Default order' : 'Reversed order';
+      sortAndRenderProjects();
+    }
+
+    async function loadAllProjects() {
+      try {
+        const res = await fetch('/api/forge/projects');
+        if (!res.ok) throw new Error('API returned ' + res.status);
+        const projects = await res.json();
+        cachedProjects = projects || [];
+        sortAndRenderProjects();
+      } catch (err) {
+        document.getElementById('forge-projects').innerHTML =
+          '<span class="error-msg">Failed to load projects: ' + escapeHtml(err.message) + '</span>';
+      }
+    }
+
+    // =============================================
+    // SSE Real-time updates
+    // =============================================
+    const evtSource = new EventSource('/api/events');
+
+    evtSource.addEventListener('metrics', () => {
+      loadHosts();
+    });
+
+    evtSource.addEventListener('container', () => {
+      loadContainers();
+    });
+
+    evtSource.addEventListener('alert', () => {
+      loadAlerts();
+    });
+
+    evtSource.addEventListener('backup', () => {
+      loadBackups();
+    });
+
+    evtSource.addEventListener('forge-update', () => {
+      loadForgeTasks();
+      loadForgeActivity();
+    });
+
+    evtSource.onopen = () => {
+      document.getElementById('sse-status').textContent = 'SSE: connected';
+      document.getElementById('sse-status').style.color = '#3fb950';
+    };
+
+    evtSource.onerror = () => {
+      document.getElementById('sse-status').textContent = 'SSE: reconnecting...';
+      document.getElementById('sse-status').style.color = '#d29922';
+    };
+
+    // =============================================
+    // Tab switching
+    // =============================================
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+      });
+    });
+
+    // =============================================
+    // Initial load
+    // =============================================
+    loadHosts();
+    loadContainers();
+    loadAlerts();
+    loadBackups();
+    loadForgeTasks();
+    loadForgeActivity();
+    loadAllProjects();
+
+    // Refresh everything every 60 seconds (fallback if SSE misses)
+    setInterval(() => {
+      loadHosts();
+      loadContainers();
+      loadAlerts();
+      loadBackups();
+      loadForgeTasks();
+      loadForgeActivity();
+      loadAllProjects();
+    }, 60000);
+  </script>
 </body>
 </html>
