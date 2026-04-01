@@ -294,7 +294,7 @@
 
     // Brand
     inner.innerHTML = `
-      <a href="/guard.html" class="sentinel-nav-brand" title="Sentinel - Forgeborn Infrastructure">
+      <a href="/" class="sentinel-nav-brand" title="Sentinel - Forgeborn Infrastructure">
         <div class="sentinel-nav-brand-icon">S</div>
         <div>
           <div class="sentinel-nav-brand-text">Sentinel</div>
