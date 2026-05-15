@@ -3,6 +3,7 @@ const { getDb } = require('../db');
 const { execOnHost } = require('../ssh');
 const { broadcast } = require('../sse');
 const { healCrashedContainers } = require('../alerts/healing');
+const { isSnoozed } = require('../snoozes');
 
 // Commands from CLAUDE.md spec
 const DOCKER_PS_CMD = "docker ps -a --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}'";
@@ -403,6 +404,15 @@ function checkContainerAlerts(host, containers) {
   const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
 
   for (const container of nonRunning) {
+    // Snooze check — most specific to most general
+    if (
+      isSnoozed(`container:${container.name}:host:${host.id}`) ||
+      isSnoozed(`container:${container.name}`) ||
+      isSnoozed(`metric:container_down:host:${host.id}`)
+    ) {
+      continue;
+    }
+
     for (const rule of alertRules) {
       // Check cooldown — skip if we already fired for this container recently
       const recent = db.prepare(`

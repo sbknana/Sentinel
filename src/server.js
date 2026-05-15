@@ -17,6 +17,8 @@ const guardRoutes = require('./routes/guard');
 const reconRoutes = require('./routes/recon');
 const voiceRoutes = require('./routes/voice');
 const forgeRoutes = require('./routes/forge');
+const snoozesRoutes = require('./routes/snoozes');
+const explanationsRoutes = require('./routes/explanations');
 const scheduler = require('./scheduler');
 
 const app = express();
@@ -37,6 +39,8 @@ app.use('/api/guard', guardRoutes);
 app.use('/api/recon', reconRoutes);
 app.use('/api/voice', voiceRoutes);
 app.use('/api/forge', forgeRoutes);
+app.use('/api/snoozes', snoozesRoutes);
+app.use('/api/explanations', explanationsRoutes);
 
 // Health check
 app.get('/health', (req, res) => {

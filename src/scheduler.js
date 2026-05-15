@@ -5,10 +5,12 @@ const { collectAll } = require('./collectors/vm-health');
 const { collectDockerAll } = require('./collectors/docker');
 const { collectBackupStatus } = require('./collectors/backup');
 const { runFullGather } = require('./collectors/recon');
+const { pruneOldRows } = require('./maintenance');
 
 let metricsTask = null;
 let backupTask = null;
 let reconTask = null;
+let maintenanceTask = null;
 
 /**
  * Start the collection scheduler.
@@ -106,6 +108,24 @@ function start() {
         .catch((err) => console.error('[scheduler] Initial ForgeRecon error:', err.message));
     }, 10000);
   }
+
+  // Retention enforcement: prune historical rows every 6 hours.
+  // Batched DELETE inside pruneOldRows() releases the writer lock between
+  // batches, so collectors are not blocked for long.
+  console.log('[scheduler] Retention prune every 6h');
+  maintenanceTask = cron.schedule('0 17 */6 * * *', () => {
+    try {
+      const summary = pruneOldRows();
+      const nonZero = Object.entries(summary).filter(([, v]) => v && v !== 0);
+      if (nonZero.length > 0) {
+        console.log('[scheduler] Prune complete:', Object.fromEntries(nonZero));
+      } else {
+        console.log('[scheduler] Prune: nothing to delete');
+      }
+    } catch (err) {
+      console.error('[scheduler] Prune error:', err.message);
+    }
+  });
 }
 
 /**
@@ -123,6 +143,10 @@ function stop() {
   if (reconTask) {
     reconTask.stop();
     reconTask = null;
+  }
+  if (maintenanceTask) {
+    maintenanceTask.stop();
+    maintenanceTask = null;
   }
 }
 

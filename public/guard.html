@@ -724,6 +724,171 @@
     .container { padding: 0 14px 40px; }
     .resource-bars { grid-template-columns: 1fr; }
   }
+
+  /* ============================================
+     Card controls — info tooltip + snooze
+     ============================================ */
+  .card-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 8px;
+    vertical-align: middle;
+  }
+  .ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08);
+    color: var(--text-dim);
+    font-size: 12px;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    transition: all 0.15s;
+    padding: 0;
+    line-height: 1;
+  }
+  .ctrl-btn:hover {
+    background: rgba(245, 158, 11, 0.15);
+    border-color: var(--orange-primary);
+    color: var(--orange-primary);
+  }
+  .ctrl-btn.snoozed {
+    background: var(--purple-dim);
+    border-color: var(--purple-primary);
+    color: var(--purple-primary);
+    width: auto;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+  }
+  .card-snoozed {
+    opacity: 0.55;
+    filter: saturate(0.6);
+  }
+  .card-snoozed:hover { opacity: 0.85; }
+
+  /* ---- Snooze popover ---- */
+  .snooze-popover {
+    position: absolute;
+    z-index: 1000;
+    background: var(--bg-card-hover);
+    border: 1px solid var(--border-glow);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    padding: 8px;
+    min-width: 180px;
+    display: none;
+  }
+  .snooze-popover.open { display: block; }
+  .snooze-popover-title {
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 4px 6px 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    margin-bottom: 4px;
+    word-break: break-all;
+  }
+  .snooze-opt {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    padding: 6px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    font-family: var(--font-sans);
+  }
+  .snooze-opt:hover { background: var(--orange-dim); color: var(--orange-primary); }
+  .snooze-opt.danger:hover { background: var(--red-dim); color: var(--red-primary); }
+  .snooze-opt-divider {
+    height: 1px;
+    background: rgba(255,255,255,0.06);
+    margin: 4px 0;
+  }
+
+  /* ---- Explanation modal ---- */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.65);
+    backdrop-filter: blur(4px);
+    z-index: 2000;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--bg-card-hover);
+    border: 1px solid var(--border-glow);
+    border-radius: 10px;
+    max-width: 600px;
+    width: 100%;
+    max-height: 80vh;
+    overflow-y: auto;
+    box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+  }
+  .modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: 18px 20px 12px;
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 12px;
+  }
+  .modal-title {
+    font-size: 16px;
+    color: var(--orange-primary);
+    font-weight: 600;
+  }
+  .modal-subtitle {
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: var(--text-dim);
+    margin-top: 2px;
+    word-break: break-all;
+  }
+  .modal-close {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    font-size: 22px;
+    cursor: pointer;
+    padding: 0 4px;
+    line-height: 1;
+  }
+  .modal-close:hover { color: var(--text-primary); }
+  .modal-body {
+    padding: 16px 20px 20px;
+    font-size: 13.5px;
+    color: var(--text-secondary);
+    line-height: 1.65;
+    white-space: pre-wrap;
+  }
+  .modal-body strong { color: var(--orange-primary); }
+  .modal-fallback-note {
+    display: inline-block;
+    margin-bottom: 10px;
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: var(--yellow-primary);
+    background: var(--yellow-dim);
+    padding: 3px 8px;
+    border-radius: 4px;
+  }
 </style>
 </head>
 <body>
@@ -785,12 +950,26 @@
     </div>
   </section>
 
+  <!-- ====== PROXMOX STORAGE ====== -->
+  <section class="fade-in fade-in-delay-2" style="margin-bottom: 28px;">
+    <div class="section-title">Proxmox Storage Pools</div>
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Pool Fill Status (current state) <button class="ctrl-btn" data-explain="panel:proxmox-storage" title="About this panel">?</button></div>
+        <div class="card-icon" id="proxmoxStorageCount">--</div>
+      </div>
+      <div id="proxmoxStorageList">
+        <div class="loading-placeholder"><div class="loading-spinner"></div><br>Querying Proxmox API...</div>
+      </div>
+    </div>
+  </section>
+
   <!-- ====== SSL CERTIFICATES ====== -->
   <section class="fade-in fade-in-delay-2" style="margin-bottom: 28px;">
     <div class="section-title">SSL Certificate Status</div>
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Domain Certificates</div>
+        <div class="card-title">Domain Certificates <button class="ctrl-btn" data-explain="panel:ssl" title="About this panel">?</button></div>
         <div class="card-icon" id="sslCount">--</div>
       </div>
       <div id="sslList">
@@ -804,7 +983,7 @@
     <div class="section-title">Service Health</div>
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Service Status</div>
+        <div class="card-title">Service Status <button class="ctrl-btn" data-explain="panel:services" title="About this panel">?</button></div>
         <div class="card-icon" id="servicesCount">--</div>
       </div>
       <div id="servicesList">
@@ -817,7 +996,7 @@
   <div class="two-col fade-in fade-in-delay-3">
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Fail2ban Status</div>
+        <div class="card-title">Fail2ban Status <button class="ctrl-btn" data-explain="panel:fail2ban" title="About this panel">?</button></div>
         <div class="card-icon" id="f2bCount">--</div>
       </div>
       <div id="fail2banList">
@@ -826,7 +1005,7 @@
     </div>
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Open Ports</div>
+        <div class="card-title">Open Ports <button class="ctrl-btn" data-explain="panel:ports" title="About this panel">?</button></div>
         <div class="card-icon" id="portsCount">--</div>
       </div>
       <div id="portsList">
@@ -839,7 +1018,7 @@
   <div class="two-col fade-in fade-in-delay-4">
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Dependency Vulnerabilities</div>
+        <div class="card-title">Dependency Vulnerabilities <button class="ctrl-btn" data-explain="panel:deps" title="About this panel">?</button></div>
         <div class="card-icon" id="depsCount">--</div>
       </div>
       <div id="depsList">
@@ -848,7 +1027,7 @@
     </div>
     <div class="card">
       <div class="card-header">
-        <div class="card-title">Backup Status</div>
+        <div class="card-title">Backup Status <button class="ctrl-btn" data-explain="panel:backups" title="About this panel">?</button></div>
         <div class="card-icon" id="backupsCount">--</div>
       </div>
       <div id="backupsList">
@@ -859,7 +1038,7 @@
 
   <!-- ====== SYSTEM RESOURCES ====== -->
   <section class="fade-in fade-in-delay-5" style="margin-bottom: 28px;">
-    <div class="section-title">System Resource Alerts</div>
+    <div class="section-title">System Resource Alerts <button class="ctrl-btn" data-explain="panel:resources" title="About this panel">?</button></div>
     <div id="resourcesGrid" class="two-col" style="margin-bottom: 0;">
       <div class="card">
         <div class="loading-placeholder"><div class="loading-spinner"></div><br>Checking resources...</div>
@@ -892,6 +1071,8 @@ let portsData = [];
 let depsData = [];
 let backupsData = [];
 let resourcesData = [];
+let proxmoxStorageData = [];
+let activeSnoozes = [];
 let isLoading = false;
 
 // --- Clock ---
@@ -923,6 +1104,184 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+// ============================================================
+// CARD CONTROLS — snooze + explanation tooltip
+// ============================================================
+
+// Walk broader pattern prefixes when searching active snoozes.
+// "metric:foo:host:3" -> "metric:foo" -> "metric"
+function findActiveSnooze(pattern) {
+  if (!pattern || !activeSnoozes.length) return null;
+  const candidates = [pattern];
+  const parts = pattern.split(':');
+  while (parts.length > 2) { parts.pop(); parts.pop(); candidates.push(parts.join(':')); }
+  if (parts.length === 2) candidates.push(parts[0]);
+  for (const c of candidates) {
+    const hit = activeSnoozes.find(s => s.pattern === c);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function formatRemaining(snoozedUntil) {
+  if (!snoozedUntil) return '∞';
+  const ms = new Date(snoozedUntil + 'Z').getTime() - Date.now();
+  if (ms <= 0) return 'expiring';
+  const mins = Math.floor(ms / 60000);
+  if (mins < 60) return mins + 'm';
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return hrs + 'h';
+  const days = Math.floor(hrs / 24);
+  return days + 'd';
+}
+
+// Returns HTML for a card's "?" + snooze controls.
+// pattern is the snooze/explanation key, e.g. "proxmox-storage:local-lvm".
+function cardControlsHtml(pattern) {
+  if (!pattern) return '';
+  const snooze = findActiveSnooze(pattern);
+  const snoozeBtn = snooze
+    ? `<button class="ctrl-btn snoozed" data-snooze-toggle="${escapeHtml(pattern)}" title="Snoozed until ${snooze.snoozed_until || 'forever'} — click to change">💤 ${formatRemaining(snooze.snoozed_until)}</button>`
+    : `<button class="ctrl-btn" data-snooze-toggle="${escapeHtml(pattern)}" title="Snooze alerts for this">⏸</button>`;
+  return `<span class="card-controls" data-pattern="${escapeHtml(pattern)}">`
+    + `<button class="ctrl-btn" data-explain="${escapeHtml(pattern)}" title="What is this?">?</button>`
+    + snoozeBtn
+    + `</span>`;
+}
+
+function isPatternSnoozed(pattern) { return !!findActiveSnooze(pattern); }
+
+// --- Snooze popover ---
+let snoozePopoverPattern = null;
+
+function openSnoozePopover(anchor, pattern) {
+  const pop = document.getElementById('snoozePopover');
+  snoozePopoverPattern = pattern;
+  document.getElementById('snoozePopoverTitle').textContent = pattern;
+  const existing = findActiveSnooze(pattern);
+  const unsnoozeDiv = document.getElementById('snoozeUnsnoozeDivider');
+  const unsnoozeBtn = document.getElementById('snoozeUnsnoozeBtn');
+  if (existing) {
+    unsnoozeDiv.hidden = false;
+    unsnoozeBtn.hidden = false;
+    unsnoozeBtn.dataset.snoozeId = existing.id;
+  } else {
+    unsnoozeDiv.hidden = true;
+    unsnoozeBtn.hidden = true;
+  }
+  // Position below+right of anchor; keep on-screen.
+  const rect = anchor.getBoundingClientRect();
+  pop.style.top = (window.scrollY + rect.bottom + 6) + 'px';
+  let left = window.scrollX + rect.left;
+  pop.classList.add('open');
+  const popRect = pop.getBoundingClientRect();
+  if (left + popRect.width > window.scrollX + window.innerWidth - 12) {
+    left = window.scrollX + window.innerWidth - popRect.width - 12;
+  }
+  pop.style.left = left + 'px';
+}
+
+function closeSnoozePopover() {
+  document.getElementById('snoozePopover').classList.remove('open');
+  snoozePopoverPattern = null;
+}
+
+async function applySnooze(duration) {
+  if (!snoozePopoverPattern) return;
+  const pattern = snoozePopoverPattern;
+  closeSnoozePopover();
+  const resp = await fetch('/api/snoozes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pattern, duration }),
+  });
+  if (!resp.ok) { alert('Snooze failed: HTTP ' + resp.status); return; }
+  // Refresh snoozes + re-render so cards update immediately.
+  const fresh = await safeFetch('/api/snoozes');
+  if (Array.isArray(fresh)) activeSnoozes = fresh;
+  renderAll();
+}
+
+async function applyUnsnooze(id) {
+  closeSnoozePopover();
+  const resp = await fetch('/api/snoozes/' + encodeURIComponent(id), { method: 'DELETE' });
+  if (!resp.ok) { alert('Unsnooze failed: HTTP ' + resp.status); return; }
+  const fresh = await safeFetch('/api/snoozes');
+  if (Array.isArray(fresh)) activeSnoozes = fresh;
+  renderAll();
+}
+
+// --- Explanation modal ---
+async function openExplanation(pattern) {
+  const modal = document.getElementById('explanationModal');
+  const titleEl = document.getElementById('explanationModalTitle');
+  const subEl = document.getElementById('explanationModalPattern');
+  const bodyEl = document.getElementById('explanationModalBody');
+  titleEl.textContent = 'Loading...';
+  subEl.textContent = pattern;
+  bodyEl.textContent = '';
+  modal.classList.add('open');
+  const data = await safeFetch('/api/explanations?pattern=' + encodeURIComponent(pattern));
+  if (!data) {
+    titleEl.textContent = 'No explanation';
+    bodyEl.textContent = 'Failed to load explanation.';
+    return;
+  }
+  titleEl.textContent = data.title || '(untitled)';
+  const fallbackNote = data.matched_via && data.matched_via !== pattern
+    ? `<span class="modal-fallback-note">Showing broader match: ${escapeHtml(data.matched_via)}</span>\n`
+    : '';
+  // Render: unescape literal "\n" sequences from SQL-stored strings into real newlines,
+  // then **bold**. `white-space: pre-wrap` on .modal-body handles the line breaks.
+  const rendered = (data.body || '')
+    .replace(/\\n/g, '\n')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  bodyEl.innerHTML = fallbackNote + rendered;
+}
+
+function closeExplanation() {
+  document.getElementById('explanationModal').classList.remove('open');
+}
+
+// --- Global delegated click handlers ---
+document.addEventListener('click', (e) => {
+  const explainBtn = e.target.closest('[data-explain]');
+  if (explainBtn) { e.stopPropagation(); openExplanation(explainBtn.dataset.explain); return; }
+  const snoozeBtn = e.target.closest('[data-snooze-toggle]');
+  if (snoozeBtn) {
+    e.stopPropagation();
+    const pattern = snoozeBtn.dataset.snoozeToggle;
+    if (snoozePopoverPattern === pattern) { closeSnoozePopover(); }
+    else { openSnoozePopover(snoozeBtn, pattern); }
+    return;
+  }
+  const snoozeOpt = e.target.closest('.snooze-opt[data-duration]');
+  if (snoozeOpt) { applySnooze(snoozeOpt.dataset.duration); return; }
+  if (e.target.id === 'snoozeUnsnoozeBtn') {
+    applyUnsnooze(e.target.dataset.snoozeId); return;
+  }
+  // Click outside popover closes it.
+  if (!e.target.closest('#snoozePopover')) closeSnoozePopover();
+});
+
+function attachModalHandlers() {
+  const closeBtn = document.getElementById('explanationModalClose');
+  const modal = document.getElementById('explanationModal');
+  if (!closeBtn || !modal) return; // DOM not ready yet
+  closeBtn.addEventListener('click', closeExplanation);
+  modal.addEventListener('click', (e) => {
+    if (e.target.id === 'explanationModal') closeExplanation();
+  });
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', attachModalHandlers);
+} else {
+  attachModalHandlers();
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeExplanation(); closeSnoozePopover(); }
+});
+
 // --- Well-known ports ---
 const WELL_KNOWN = new Set([22, 53, 80, 443, 3306, 5432, 6379, 8080, 3000, 3001, 3002, 5000]);
 
@@ -948,6 +1307,8 @@ async function fetchAllData() {
     safeFetch('/api/guard/deps'),
     safeFetch('/api/guard/backups'),
     safeFetch('/api/guard/resources'),
+    safeFetch('/api/guard/proxmox-storage'),
+    safeFetch('/api/snoozes'),
   ]);
 
   if (results[0].status === 'fulfilled' && results[0].value) sslData = results[0].value;
@@ -957,6 +1318,8 @@ async function fetchAllData() {
   if (results[4].status === 'fulfilled' && results[4].value) depsData = results[4].value;
   if (results[5].status === 'fulfilled' && results[5].value) backupsData = results[5].value;
   if (results[6].status === 'fulfilled' && results[6].value) resourcesData = results[6].value;
+  if (results[7].status === 'fulfilled' && results[7].value) proxmoxStorageData = results[7].value;
+  if (results[8].status === 'fulfilled' && Array.isArray(results[8].value)) activeSnoozes = results[8].value;
 
   renderAll();
 
@@ -976,6 +1339,7 @@ function refreshAll() {
 // ============================================================
 function renderAll() {
   renderStats();
+  renderProxmoxStorage();
   renderSSL();
   renderServices();
   renderFail2ban();
@@ -1089,6 +1453,56 @@ function renderStats() {
 // ============================================================
 // SSL CERTIFICATES
 // ============================================================
+// ============================================================
+// PROXMOX STORAGE — current-state traffic-light cards
+// ============================================================
+function renderProxmoxStorage() {
+  const container = document.getElementById('proxmoxStorageList');
+  const countEl = document.getElementById('proxmoxStorageCount');
+
+  if (!proxmoxStorageData || proxmoxStorageData.length === 0) {
+    countEl.textContent = '--';
+    container.innerHTML = '<div class="no-data">No Proxmox storage data (token configured?)</div>';
+    return;
+  }
+
+  const nonGreen = proxmoxStorageData.filter(p => p.status !== 'green').length;
+  countEl.textContent = nonGreen === 0
+    ? proxmoxStorageData.length + ' pools'
+    : nonGreen + ' alert' + (nonGreen > 1 ? 's' : '');
+
+  // Sort: worst first
+  const order = { critical: 0, red: 1, yellow: 2, green: 3 };
+  const sorted = proxmoxStorageData.slice().sort((a, b) => order[a.status] - order[b.status]);
+
+  container.innerHTML = sorted.map(p => {
+    const fillBar = Math.min(100, p.used_fraction);
+    const statusLabel = p.status === 'green' ? 'OK' : p.status.toUpperCase();
+    const kindLabel = p.kind === 'lvmthin' ? 'LVM thin' : p.kind === 'zfspool' ? 'ZFS' : p.kind;
+    const pattern = 'proxmox-storage:' + p.pool;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
+    const barColor = p.status === 'green' ? 'var(--green-primary)'
+      : p.status === 'yellow' ? 'var(--yellow-primary)'
+      : p.status === 'red' ? 'var(--red-primary)'
+      : '#dc2626';
+    return `
+      <div class="ssl-item${snoozedCls}" style="padding: 14px 16px;">
+        <div class="traffic-light ${p.status}"></div>
+        <div style="flex: 1; min-width: 0;">
+          <div class="ssl-domain">${escapeHtml(p.pool)} <span style="color: var(--text-dim); font-weight: 400; font-size: 11px;">[${escapeHtml(kindLabel)}]</span>${cardControlsHtml(pattern)}</div>
+          <div style="margin-top: 6px; height: 6px; background: rgba(255,255,255,0.06); border-radius: 3px; overflow: hidden;">
+            <div style="height: 100%; width: ${fillBar.toFixed(2)}%; background: ${barColor}; transition: width 0.4s;"></div>
+          </div>
+        </div>
+        <div style="text-align: right; min-width: 130px;">
+          <div class="ssl-days ${p.status}">${p.used_fraction.toFixed(1)}%</div>
+          <div class="ssl-expires">${p.used_gb} / ${p.total_gb} GB &nbsp;·&nbsp; ${statusLabel}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
 function renderSSL() {
   const container = document.getElementById('sslList');
   document.getElementById('sslCount').textContent = sslData.length + ' domains';
@@ -1100,10 +1514,12 @@ function renderSSL() {
 
   container.innerHTML = sslData.map(s => {
     const daysText = s.days_left !== null ? s.days_left + 'd' : 'ERR';
+    const pattern = 'ssl:' + s.domain;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
     return `
-      <div class="ssl-item">
+      <div class="ssl-item${snoozedCls}">
         <div class="traffic-light ${s.status}"></div>
-        <div class="ssl-domain">${escapeHtml(s.domain)}</div>
+        <div class="ssl-domain">${escapeHtml(s.domain)}${cardControlsHtml(pattern)}</div>
         <div style="text-align: right;">
           <div class="ssl-days ${s.status}">${daysText}</div>
           <div class="ssl-expires">${s.expires ? 'Exp: ' + escapeHtml(s.expires) : s.error ? escapeHtml(s.error) : 'unknown'}</div>
@@ -1128,10 +1544,12 @@ function renderServices() {
   container.innerHTML = servicesData.map(s => {
     const statusClass = s.status === 'up' ? 'green' : 'red';
     const latencyText = s.status === 'up' ? s.latency_ms + 'ms' : 'DOWN';
+    const pattern = 'service:' + s.name;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
     return `
-      <div class="service-item">
+      <div class="service-item${snoozedCls}">
         <div class="traffic-light ${statusClass}"></div>
-        <div class="service-name">${escapeHtml(s.name)}</div>
+        <div class="service-name">${escapeHtml(s.name)}${cardControlsHtml(pattern)}</div>
         <div class="service-desc">${escapeHtml(s.description || '')}</div>
         <div class="service-endpoint">${escapeHtml(s.host)}:${s.port}</div>
         <div class="service-latency ${s.status}">${latencyText}</div>
@@ -1177,11 +1595,13 @@ function renderFail2ban() {
 
       const bannedClass = jail.currently_banned > 0 ? 'red' : 'green';
       const failedClass = jail.currently_failed > 5 ? 'orange' : 'green';
+      const pattern = `fail2ban:${host.host}:${jail.name}`;
+      const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
 
       html += `
-        <div class="jail-item">
+        <div class="jail-item${snoozedCls}">
           <div class="traffic-light ${jail.currently_banned > 0 ? 'red' : 'green'}"></div>
-          <span class="jail-name">${escapeHtml(jail.name)}</span>
+          <span class="jail-name">${escapeHtml(jail.name)}${cardControlsHtml(pattern)}</span>
           <div class="jail-stats">
             <div class="jail-stat">Banned: <span class="val ${bannedClass}">${jail.currently_banned}</span></div>
             <div class="jail-stat">Total: <span class="val">${jail.total_banned}</span></div>
@@ -1218,10 +1638,12 @@ function renderPorts() {
       const cls = portClass(p);
       return `<span class="port-badge ${cls}">${p}</span>`;
     }).join('');
+    const pattern = 'ports:' + host.host;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
 
     return `
-      <div class="ports-host">
-        <div class="host-label">${escapeHtml(host.host)}</div>
+      <div class="ports-host${snoozedCls}">
+        <div class="host-label">${escapeHtml(host.host)}${cardControlsHtml(pattern)}</div>
         <div class="ports-list">
           ${portBadges || '<span class="no-data" style="padding:0">No open ports</span>'}
         </div>
@@ -1244,10 +1666,12 @@ function renderDeps() {
   }
 
   container.innerHTML = depsData.map(d => {
+    const pattern = 'deps:' + d.project;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
     return `
-      <div class="audit-item">
+      <div class="audit-item${snoozedCls}">
         <div class="traffic-light ${d.status}"></div>
-        <div class="audit-project">${escapeHtml(d.project)}</div>
+        <div class="audit-project">${escapeHtml(d.project)}${cardControlsHtml(pattern)}</div>
         <div class="vuln-counts">
           ${d.critical > 0 ? `<span class="vuln-badge critical">C: ${d.critical}</span>` : ''}
           ${d.high > 0 ? `<span class="vuln-badge high">H: ${d.high}</span>` : ''}
@@ -1275,10 +1699,12 @@ function renderBackups() {
 
   container.innerHTML = backupsData.map(b => {
     const ageStr = b.age_hours !== null ? b.age_hours + 'h ago' : 'unknown';
+    const pattern = 'backup:' + b.name;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
     return `
-      <div class="backup-item">
+      <div class="backup-item${snoozedCls}">
         <div class="traffic-light ${b.status}"></div>
-        <div class="backup-name">${escapeHtml(b.name)}</div>
+        <div class="backup-name">${escapeHtml(b.name)}${cardControlsHtml(pattern)}</div>
         <div class="backup-detail">${ageStr} &middot; stale after ${b.stale_hours}h</div>
       </div>
     `;
@@ -1308,12 +1734,15 @@ function renderResources() {
       ).join('');
     }
 
+    const pattern = 'host:' + host.host;
+    const snoozedCls = isPatternSnoozed(pattern) ? ' card-snoozed' : '';
     return `
-      <div class="card resource-host">
+      <div class="card resource-host${snoozedCls}">
         <div class="card-header">
           <div class="card-title" style="display:flex;align-items:center;gap:8px;">
             <div class="traffic-light ${host.status}"></div>
             ${escapeHtml(host.host)}
+            ${cardControlsHtml(pattern)}
           </div>
           ${host.error ? '<div class="card-icon" style="color:var(--red-primary)">error</div>' : ''}
         </div>
@@ -1358,5 +1787,33 @@ setInterval(fetchAllData, 60000);
 fetchAllData();
 
 </script>
+
+<!-- ====== Snooze popover (single instance, repositioned per card) ====== -->
+<div id="snoozePopover" class="snooze-popover" role="menu" aria-label="Snooze duration">
+  <div class="snooze-popover-title" id="snoozePopoverTitle">--</div>
+  <button class="snooze-opt" data-duration="10m">10 minutes</button>
+  <button class="snooze-opt" data-duration="1h">1 hour</button>
+  <button class="snooze-opt" data-duration="1d">1 day</button>
+  <button class="snooze-opt" data-duration="1w">1 week</button>
+  <button class="snooze-opt" data-duration="1mo">1 month</button>
+  <button class="snooze-opt" data-duration="forever">Forever</button>
+  <div class="snooze-opt-divider" id="snoozeUnsnoozeDivider" hidden></div>
+  <button class="snooze-opt danger" id="snoozeUnsnoozeBtn" hidden>Unsnooze now</button>
+</div>
+
+<!-- ====== Explanation modal ====== -->
+<div id="explanationModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="explanationModalTitle">
+  <div class="modal">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="explanationModalTitle">--</div>
+        <div class="modal-subtitle" id="explanationModalPattern"></div>
+      </div>
+      <button class="modal-close" id="explanationModalClose" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body" id="explanationModalBody">Loading...</div>
+  </div>
+</div>
+
 </body>
 </html>

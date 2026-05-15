@@ -336,8 +336,98 @@ async function getNpmAuditSummary() {
 }
 
 // ============================================================
+// PROXMOX STORAGE — current-state traffic-light cards
+// Read-only, no alert_history writes. Card IS the state.
+// Uses PVE API token from PROXMOX_API_TOKEN env var.
+// ============================================================
+
+const PROXMOX_HOST = process.env.PROXMOX_HOST || null;
+const PROXMOX_NODE = process.env.PROXMOX_NODE || 'gort';
+const PROXMOX_API_TOKEN = process.env.PROXMOX_API_TOKEN || null;
+
+// Threshold (configurable later via config.json if desired)
+const STORAGE_YELLOW = 0.80;
+const STORAGE_RED = 0.90;
+const STORAGE_CRITICAL = 0.95;
+
+function classifyStoragePct(frac) {
+  if (frac >= STORAGE_CRITICAL) return 'critical';
+  if (frac >= STORAGE_RED) return 'red';
+  if (frac >= STORAGE_YELLOW) return 'yellow';
+  return 'green';
+}
+
+function pveApiGet(path) {
+  return new Promise((resolve, reject) => {
+    if (!PROXMOX_HOST || !PROXMOX_API_TOKEN) {
+      return reject(new Error('PROXMOX_HOST and PROXMOX_API_TOKEN must be set in environment'));
+    }
+    const options = {
+      hostname: PROXMOX_HOST,
+      port: 8006,
+      path,
+      method: 'GET',
+      headers: { Authorization: PROXMOX_API_TOKEN },
+      timeout: 8000,
+      rejectUnauthorized: false,  // PVE self-signed; we control both sides
+    };
+    const https = require('https');
+    const req = https.request(options, (resp) => {
+      let body = '';
+      resp.on('data', (c) => { body += c; });
+      resp.on('end', () => {
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          return reject(new Error(`PVE API HTTP ${resp.statusCode}: ${body.slice(0, 200)}`));
+        }
+        try { resolve(JSON.parse(body)); }
+        catch (e) { reject(new Error(`PVE API parse: ${e.message}`)); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); reject(new Error('PVE API timeout')); });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function getProxmoxStorage() {
+  const json = await pveApiGet(`/api2/json/nodes/${PROXMOX_NODE}/storage`);
+  const items = (json && json.data) || [];
+  return items.map((s) => {
+    const total = Number(s.total) || 0;
+    const used = Number(s.used) || 0;
+    const avail = Number(s.avail) || 0;
+    const frac = total > 0 ? used / total : 0;
+    return {
+      pool: s.storage,
+      kind: s.type,
+      content: s.content,
+      enabled: !!s.enabled,
+      active: !!s.active,
+      total_bytes: total,
+      used_bytes: used,
+      avail_bytes: avail,
+      total_gb: Math.round(total / (1024 ** 3)),
+      used_gb: Math.round(used / (1024 ** 3)),
+      avail_gb: Math.round(avail / (1024 ** 3)),
+      used_fraction: Math.round(frac * 10000) / 100,  // percent, 2 decimal places
+      status: classifyStoragePct(frac),
+    };
+  });
+}
+
+// ============================================================
 // API ENDPOINTS (all cached at 60s)
 // ============================================================
+
+// GET /api/guard/proxmox-storage - thin pool + ZFS pool fill % per pool
+router.get('/proxmox-storage', async (req, res) => {
+  try {
+    const results = await cachedFetch('proxmox-storage', getProxmoxStorage);
+    res.json(results);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 // GET /api/guard/ssl - SSL certificate status
 router.get('/ssl', async (req, res) => {

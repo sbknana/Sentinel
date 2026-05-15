@@ -1,6 +1,7 @@
 // Copyright 2026, Forgeborn
 const { getDb } = require('../db');
 const { broadcast } = require('../sse');
+const { isSnoozed } = require('../snoozes');
 
 // Metrics that this engine evaluates against the latest collected values.
 // container_down and backup_stale are handled by their own collectors.
@@ -107,11 +108,16 @@ function evaluateMetricAlerts(hostId, hostName, metrics) {
 
   for (const rule of rules) {
     const value = metrics[rule.metric];
-    if (value == null) continue;
+    if (value == null || Number.isNaN(value)) continue;
 
     const triggered = evaluate(value, rule.operator, rule.threshold);
 
     if (triggered) {
+      // Suppress fire if a matching snooze is active.
+      // Patterns to check: most specific first; isSnoozed walks broader prefixes automatically.
+      const snoozePattern = `metric:${rule.metric}:host:${hostId}`;
+      if (isSnoozed(snoozePattern)) continue;
+
       if (!isInCooldown(db, rule.id, hostId, rule.cooldown_minutes)) {
         fireAlert(db, rule, hostId, hostName, value);
       }
@@ -140,6 +146,9 @@ function evaluateHostDownAlert(hostId, hostName) {
   `).all(hostId);
 
   for (const rule of rules) {
+    // Suppress if snoozed.
+    if (isSnoozed(`metric:service_down:host:${hostId}`)) continue;
+
     if (!isInCooldown(db, rule.id, hostId, rule.cooldown_minutes)) {
       const message = `Host "${hostName}" is unreachable (metric collection failed)`;
 

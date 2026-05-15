@@ -236,6 +236,47 @@ TheForge data is now accessed directly through Claude. Sentinel no longer provid
 | GET | `/api/config` | Current configuration (hosts, collection interval, thresholds) |
 | PUT | `/api/config` | Update configuration |
 
+### Alert Snoozes
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/snoozes` | List active (non-expired) snoozes |
+| GET | `/api/snoozes/check?pattern=` | Return the snooze matching a pattern (prefix-aware), or null |
+| POST | `/api/snoozes` | Create a snooze. Body: `{ pattern, duration, reason? }`. Duration: `10m`/`1h`/`1d`/`1w`/`1mo`/`forever` |
+| DELETE | `/api/snoozes/:id` | Remove a snooze (unsnooze) |
+| DELETE | `/api/snoozes/by-pattern/clear?pattern=` | Remove all snoozes for an exact pattern |
+
+### Explanations (tooltips)
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/explanations?pattern=` | Curated "what is this?" text. Resolves exact → broader prefixes → `fallback` |
+| GET | `/api/explanations/all` | List every explanation (for editing) |
+| PUT | `/api/explanations` | Upsert. Body: `{ pattern, title, body, links? }`. Body supports `**bold**` and `\n` |
+| DELETE | `/api/explanations/:pattern` | Delete one explanation |
+
+---
+
+## Alert Snooze & Explanation System
+
+Added 2026-05-15. Lets the operator silence noisy alerts for a fixed window and attach
+curated "what is this?" tooltips to any panel or card.
+
+**Snoozes** (`alert_snoozes` table, `src/snoozes.js`): pattern keys are colon-delimited,
+e.g. `proxmox-storage:local-lvm`, `service:valkey`, `metric:container_down:host:1`.
+`isSnoozed()` walks broader prefixes — a snooze on `metric:container_down` suppresses
+every host's container-down alert. Suppression is enforced in `alerts/engine.js`
+(metric + service_down alerts) and `collectors/docker.js` (container_down). Durations:
+`10m`/`1h`/`1d`/`1w`/`1mo`/`forever`.
+
+**Explanations** (`alert_explanations` table): same prefix-broadening lookup with a
+`fallback` entry. Seeded by `scripts/seed-explanations.sql` (per-alert) and
+`scripts/seed-panel-explanations.sql` (panel-level). Edit live via `PUT /api/explanations`
+— no redeploy needed.
+
+**Frontend** (`public/guard.html`): `cardControlsHtml(pattern)` is a reusable helper that
+renders a `?` icon (opens the explanation modal) and a snooze button on every panel header
+and per-card row. Snoozed cards dim and show a purple time-remaining pill; the snooze
+popover offers all durations plus Unsnooze.
+
 ---
 
 ## Configuration (`config.json`)
@@ -309,20 +350,28 @@ TheForge data is now accessed directly through Claude. Sentinel no longer provid
 │   │   ├── github.js          # GitHub release monitor
 │   │   └── backup.js          # Backup recency checker
 │   ├── alerts/
-│   │   ├── engine.js          # Threshold evaluation + alert firing
+│   │   ├── engine.js          # Threshold evaluation + alert firing (snooze-aware)
 │   │   └── healing.js         # Self-healing: auto-restart containers
+│   ├── snoozes.js             # Pattern-based alert snooze module (prefix matching)
 │   ├── routes/
 │   │   ├── status.js          # /api/status, /api/hosts
 │   │   ├── containers.js      # /api/containers
 │   │   ├── alerts.js          # /api/alerts
 │   │   ├── backups.js         # /api/backups
+│   │   ├── guard.js           # /api/guard/* (incl. Proxmox storage pools)
+│   │   ├── snoozes.js         # /api/snoozes
+│   │   ├── explanations.js    # /api/explanations
 │   │   ├── voice.js           # /api/voice
 │   │   └── config.js          # /api/config
 │   └── ssh.js                 # SSH connection pool + command execution
 ├── public/
 │   ├── index.html             # Dashboard SPA
+│   ├── guard.html             # ForgeGuard security panel (snooze + tooltip controls)
 │   ├── style.css              # Dark theme styles
 │   └── app.js                 # Dashboard JS (SSE client, DOM updates)
+├── scripts/
+│   ├── seed-explanations.sql        # Per-alert tooltip content
+│   └── seed-panel-explanations.sql  # Panel-level tooltip content
 └── tests/
     ├── collectors.test.js     # Collector unit tests
     ├── alerts.test.js         # Alert engine tests

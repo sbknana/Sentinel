@@ -123,6 +123,37 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_alert_history_fired ON alert_history(fired_at);
     CREATE INDEX IF NOT EXISTS idx_healing_log_time ON healing_log(executed_at);
     CREATE INDEX IF NOT EXISTS idx_backup_history_time ON backup_history(backup_name, checked_at);
+
+    -- Snoozes: pattern-based suppression of alerts and visual highlights.
+    -- pattern format: "<source>:<key>" — e.g.
+    --   "container:valkey"                 (any host)
+    --   "container:valkey:host:1"          (specific host)
+    --   "proxmox-storage:local-lvm"        (a pool card)
+    --   "metric:container_down"            (entire metric class)
+    -- snoozed_until = NULL means "forever".
+    CREATE TABLE IF NOT EXISTS alert_snoozes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pattern TEXT NOT NULL,
+      snoozed_until TEXT,
+      reason TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      created_by TEXT NOT NULL DEFAULT 'operator'
+    );
+    CREATE INDEX IF NOT EXISTS idx_snoozes_pattern ON alert_snoozes(pattern);
+    CREATE INDEX IF NOT EXISTS idx_snoozes_active ON alert_snoozes(snoozed_until);
+
+    -- Explanations: clickable "what is this?" content for alerts/cards.
+    -- pattern format: same as alert_snoozes. Lookup is exact-match first,
+    -- then falls back to a broader pattern (e.g. "metric:container_down"),
+    -- then to "fallback".
+    CREATE TABLE IF NOT EXISTS alert_explanations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pattern TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      links TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   // Migration: add persistent column to existing containers table
