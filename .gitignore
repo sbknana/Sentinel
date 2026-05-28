@@ -7,3 +7,11 @@ data/
 project-manifest.json
 .forge-state.json
 certs/
+
+# EQUIPA agent artifacts - stay out of public repo
+.equipa-artifacts/
+/SECURITY-REVIEW-*.md
+/CODE-REVIEW-*.md
+/PLAN-*.md
+/RETRY-IMPLEMENTATION-*.md
+/GEPA-EPISODE-CHECK-*.md
